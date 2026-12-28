@@ -122,7 +122,6 @@ struct DeviceView: View {
                         CleaningCard(puffCount: m.puffCount)
                         quickActions
                         deviceInfo
-                        countersCard
                     } else if m.chargerBattery != nil {
                         batteryCard
                         statsRow
@@ -316,23 +315,6 @@ struct DeviceView: View {
             Button("断开连接", role: .destructive) { m.disconnect() }
                 .font(.subheadline.weight(.medium))
                 .padding(.top, 2)
-        }
-    }
-
-    var countersCard: some View {
-        VStack(spacing: 12) {
-            SectionTitle(text: "原始计数器（实验）")
-            Card {
-                VStack(spacing: 0) {
-                    ForEach(Array(m.counters.enumerated()), id: \.offset) { i, c in
-                        if i > 0 { Divider().overlay(Theme.cardStroke) }
-                        InfoRow(String(format: "计数器 0x%02X", c.tag), "\(c.value)")
-                    }
-                }
-            }
-            Text("0x8E = 累计根数（每加热一根 +1，含未抽完的）。其余含义未确认。下拉刷新可重新读取")
-                .font(.caption).foregroundStyle(Theme.sub)
-                .frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 4)
         }
     }
 
