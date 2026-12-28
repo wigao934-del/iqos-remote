@@ -29,6 +29,7 @@ enum ConnState: Equatable {
 @MainActor
 @Observable
 final class IQOSManager: NSObject {
+    static let shared = IQOSManager()
     // MARK: Published state
     var state: ConnState = .bluetoothOff
     var found: [FoundDevice] = []

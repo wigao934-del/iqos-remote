@@ -3,10 +3,11 @@
 import SwiftUI
 import UserNotifications
 import CoreLocation
+import AppIntents
 
 @main
 struct IQOSRemoteApp: App {
-    @State private var manager = IQOSManager()
+    @State private var manager = IQOSManager.shared
     var body: some Scene {
         WindowGroup {
             RootView().environment(manager)
@@ -737,4 +738,37 @@ final class LocationSaver: NSObject, CLLocationManagerDelegate {
         }
     }
     func locationManager(_ m: CLLocationManager, didFailWithError e: Error) {}
+}
+
+
+// MARK: - Siri
+
+struct FindIQOSIntent: AppIntent {
+    static var title: LocalizedStringResource = "震动寻找 IQOS"
+    func perform() async throws -> some IntentResult & ProvidesDialog {
+        await MainActor.run { IQOSManager.shared.findDevice() }
+        return .result(dialog: "正在震动寻找你的 IQOS")
+    }
+}
+
+struct BatteryIQOSIntent: AppIntent {
+    static var title: LocalizedStringResource = "IQOS 电量"
+    func perform() async throws -> some IntentResult & ProvidesDialog {
+        let (c, h) = await MainActor.run { (IQOSManager.shared.chargerBattery, IQOSManager.shared.holderBattery) }
+        if let c {
+            return .result(dialog: "充电盒 \(c)%\(h.map { "，烟杆 \($0)%" } ?? "")")
+        }
+        return .result(dialog: "IQOS 还没连接，先打开 App 连一下")
+    }
+}
+
+struct IQOSShortcuts: AppShortcutsProvider {
+    static var appShortcuts: [AppShortcut] {
+        AppShortcut(intent: FindIQOSIntent(),
+                    phrases: ["用 \(.applicationName) 找 IQOS", "震动寻找 IQOS"],
+                    shortTitle: "找 IQOS", systemImageName: "iphone.radiowaves.left.and.right")
+        AppShortcut(intent: BatteryIQOSIntent(),
+                    phrases: ["\(.applicationName) 电量", "IQOS 还有多少电"],
+                    shortTitle: "IQOS 电量", systemImageName: "battery.75percent")
+    }
 }
