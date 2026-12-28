@@ -2,7 +2,6 @@
 
 给 IQOS ILUMA i 做的第三方 iOS 伴侣 App。官方没有的功能，它都有。
 
-![封面](screenshots/1-cover.png)
 
 ## 功能
 
