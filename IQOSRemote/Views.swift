@@ -1,6 +1,8 @@
 //  Views.swift — Ka redesign v2: Apple Weather glass
 
 import SwiftUI
+import UserNotifications
+import CoreLocation
 
 @main
 struct IQOSRemoteApp: App {
@@ -17,11 +19,17 @@ struct IQOSRemoteApp: App {
 
 enum Theme {
     static let bg = Color(red: 0.055, green: 0.075, blue: 0.180)
-    static let sky = LinearGradient(
-        colors: [Color(red: 0.10, green: 0.13, blue: 0.32),
-                 Color(red: 0.16, green: 0.22, blue: 0.45),
-                 Color(red: 0.23, green: 0.32, blue: 0.55)],
-        startPoint: .top, endPoint: .bottom)
+    static var sky: LinearGradient {
+        let h = Calendar.current.component(.hour, from: Date())
+        let colors: [Color]
+        switch h {
+        case 6..<10: colors = [Color(red:0.35,green:0.45,blue:0.70), Color(red:0.55,green:0.65,blue:0.85), Color(red:0.85,green:0.70,blue:0.55)]
+        case 10..<17: colors = [Color(red:0.20,green:0.45,blue:0.80), Color(red:0.35,green:0.60,blue:0.90), Color(red:0.55,green:0.75,blue:0.95)]
+        case 17..<20: colors = [Color(red:0.25,green:0.25,blue:0.55), Color(red:0.55,green:0.35,blue:0.55), Color(red:0.90,green:0.55,blue:0.40)]
+        default: colors = [Color(red:0.10,green:0.13,blue:0.32), Color(red:0.16,green:0.22,blue:0.45), Color(red:0.23,green:0.32,blue:0.55)]
+        }
+        return LinearGradient(colors: colors, startPoint: .top, endPoint: .bottom)
+    }
     static let card = Color.white.opacity(0.13)
     static let cardStroke = Color.white.opacity(0.18)
     static let gold = Color(red: 0.45, green: 0.85, blue: 0.95)
@@ -111,6 +119,8 @@ struct DeviceView: View {
                     if m.state == .ready {
                         batteryCard
                         statsRow
+                        HistoryCard(puffCount: m.puffCount)
+                        CleaningCard(puffCount: m.puffCount)
                         quickActions
                         deviceInfo
                         countersCard
@@ -127,6 +137,12 @@ struct DeviceView: View {
             .background(Theme.sky)
             .navigationBarHidden(true)
             .refreshable { if m.state == .ready { await m.refreshAll() } }
+            .onChange(of: m.chargerBattery) { _, v in
+                if let v, v < 20 { Notifier.lowBattery(v) }
+            }
+            .onChange(of: m.state) { _, v in
+                if v == .ready { LocationSaver.save() }
+            }
         }
     }
 
@@ -600,3 +616,125 @@ struct DebugView: View {
 }
 // ka-build-trigger
 // ka-build-trigger-2
+
+
+// MARK: - History / cleaning / notify / location
+
+struct HistoryCard: View {
+    let puffCount: Int?
+    @State private var days: [(String, Int)] = []
+    var body: some View {
+        VStack(spacing: 12) {
+            SectionTitle(text: "每日根数")
+            Card {
+                VStack(alignment: .leading, spacing: 12) {
+                    if days.allSatisfy({ $0.1 == 0 }) {
+                        Text("从今天开始记录，明天就能看到趋势")
+                            .font(.footnote).foregroundStyle(Theme.sub)
+                    }
+                    HStack(alignment: .bottom, spacing: 10) {
+                        ForEach(days, id: \.0) { d in
+                            VStack(spacing: 6) {
+                                Text("\(d.1)").font(.caption2).foregroundStyle(Theme.sub)
+                                RoundedRectangle(cornerRadius: 5)
+                                    .fill(Theme.gold)
+                                    .frame(width: 22, height: max(6, CGFloat(d.1) * 3))
+                                Text(d.0).font(.caption2).foregroundStyle(Theme.sub)
+                            }
+                            .frame(maxWidth: .infinity)
+                        }
+                    }
+                    .frame(height: 110, alignment: .bottom)
+                }
+            }
+        }
+        .onAppear { record() }
+        .onChange(of: puffCount) { _, _ in record() }
+    }
+    func record() {
+        guard let total = puffCount else { days = load(); return }
+        let df = DateFormatter(); df.dateFormat = "yyyy-MM-dd"
+        let today = df.string(from: Date())
+        var base = UserDefaults.standard.dictionary(forKey: "dayBase") as? [String: Int] ?? [:]
+        if base[today] == nil { base[today] = total }
+        UserDefaults.standard.set(base, forKey: "dayBase")
+        var counts = UserDefaults.standard.dictionary(forKey: "dayCount") as? [String: Int] ?? [:]
+        counts[today] = max(0, total - (base[today] ?? total))
+        UserDefaults.standard.set(counts, forKey: "dayCount")
+        days = load()
+    }
+    func load() -> [(String, Int)] {
+        let counts = UserDefaults.standard.dictionary(forKey: "dayCount") as? [String: Int] ?? [:]
+        let df = DateFormatter(); df.dateFormat = "yyyy-MM-dd"
+        let label = DateFormatter(); label.dateFormat = "E"
+        return (0..<7).reversed().map { i in
+            let d = Calendar.current.date(byAdding: .day, value: -i, to: Date())!
+            return (i == 0 ? "今天" : label.string(from: d), counts[df.string(from: d)] ?? 0)
+        }
+    }
+}
+
+struct CleaningCard: View {
+    let puffCount: Int?
+    @State private var lastClean: Int = UserDefaults.standard.integer(forKey: "lastCleanPuff")
+    var body: some View {
+        let since = max(0, (puffCount ?? lastClean) - lastClean)
+        VStack(spacing: 12) {
+            SectionTitle(text: "清洁提醒")
+            Card {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        Text(since >= 200 ? "该清洁烟杆了" : "距下次清洁还有 \(200 - since) 根")
+                            .foregroundStyle(Theme.text).fontWeight(.semibold)
+                        Spacer()
+                        Button("已清洁") {
+                            lastClean = puffCount ?? lastClean
+                            UserDefaults.standard.set(lastClean, forKey: "lastCleanPuff")
+                        }.tint(Theme.gold)
+                    }
+                    ProgressView(value: Double(min(since, 200)), total: 200).tint(Theme.gold)
+                    if let loc = UserDefaults.standard.string(forKey: "lastLocation") {
+                        Text("上次连接位置：\(loc)").font(.footnote).foregroundStyle(Theme.sub)
+                    }
+                }
+            }
+        }
+    }
+}
+
+enum Notifier {
+    static func lowBattery(_ v: Int) {
+        let key = "lowBattDay"
+        let today = Calendar.current.startOfDay(for: Date()).timeIntervalSince1970
+        guard UserDefaults.standard.double(forKey: key) != today else { return }
+        UserDefaults.standard.set(today, forKey: key)
+        let c = UNUserNotificationCenter.current()
+        c.requestAuthorization(options: [.alert, .sound]) { ok, _ in
+            guard ok else { return }
+            let content = UNMutableNotificationContent()
+            content.title = "IQOS 充电盒电量低"
+            content.body = "只剩 \(v)%，记得充电"
+            c.add(UNNotificationRequest(identifier: "lowbatt", content: content, trigger: nil))
+        }
+    }
+}
+
+final class LocationSaver: NSObject, CLLocationManagerDelegate {
+    static let shared = LocationSaver()
+    let mgr = CLLocationManager()
+    static func save() {
+        shared.mgr.delegate = shared
+        shared.mgr.requestWhenInUseAuthorization()
+        shared.mgr.requestLocation()
+    }
+    func locationManager(_ m: CLLocationManager, didUpdateLocations locs: [CLLocation]) {
+        guard let l = locs.first else { return }
+        CLGeocoder().reverseGeocodeLocation(l) { places, _ in
+            if let p = places?.first {
+                let name = [p.locality, p.subLocality, p.name].compactMap { $0 }.joined(separator: " ")
+                UserDefaults.standard.set(name, forKey: "lastLocation")
+            }
+        }
+    }
+    func locationManager(_ m: CLLocationManager, didFailWithError e: Error) {}
+}
