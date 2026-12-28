@@ -86,6 +86,7 @@ final class IQOSManager: NSObject {
     override init() {
         autoReconnect = UserDefaults.standard.object(forKey: "autoReconnect") as? Bool ?? true
         super.init()
+        loadCache()
         central = CBCentralManager(delegate: self, queue: .main,
                                    options: [CBCentralManagerOptionShowPowerAlertKey: true])
     }
@@ -152,9 +153,9 @@ final class IQOSManager: NSObject {
 
     private func resetDeviceState() {
         scp = nil; batteryChar = nil
-        chargerBattery = nil; holderBattery = nil; chargerVoltage = nil; batteryVoltage = nil; lastBatteryFrame = nil
-        brightnessHigh = nil; vibration = nil; flexPuff = nil; flexBatteryEco = nil
-        pauseMode = nil; autoStart = nil; vibrating = false
+        batteryVoltage = nil; lastBatteryFrame = nil
+        vibrating = false
+        saveCache()
         if let p = pending { p.cont.resume(throwing: IQOSError.disconnected); pending = nil }
         if let w = writeWaiter { w.resume(throwing: IQOSError.disconnected); writeWaiter = nil }
     }
@@ -558,5 +559,28 @@ extension IQOSManager: CBPeripheralDelegate {
             writeWaiter = nil
             if let error { w.resume(throwing: error) } else { w.resume() }
         }
+    }
+}
+
+
+extension IQOSManager {
+    func saveCache() {
+        let d = UserDefaults.standard
+        if let v = chargerBattery { d.set(v, forKey: "cacheCharger") }
+        if let v = holderBattery { d.set(v, forKey: "cacheHolder") }
+        if let v = puffCount { d.set(v, forKey: "cachePuff") }
+        if let v = chargerVoltage { d.set(v, forKey: "cacheVoltage") }
+        if model != .unknown { d.set(model.rawValue, forKey: "cacheModel") }
+        if let v = deviceName { d.set(v, forKey: "cacheName") }
+        d.set(Date().timeIntervalSince1970, forKey: "cacheTime")
+    }
+    func loadCache() {
+        let d = UserDefaults.standard
+        if d.object(forKey: "cacheCharger") != nil { chargerBattery = d.integer(forKey: "cacheCharger") }
+        if d.object(forKey: "cacheHolder") != nil { holderBattery = d.integer(forKey: "cacheHolder") }
+        if d.object(forKey: "cachePuff") != nil { puffCount = d.integer(forKey: "cachePuff") }
+        if d.object(forKey: "cacheVoltage") != nil { chargerVoltage = d.double(forKey: "cacheVoltage") }
+        if let m = d.string(forKey: "cacheModel"), let model = DeviceModel(rawValue: m) { self.model = model }
+        deviceName = d.string(forKey: "cacheName")
     }
 }

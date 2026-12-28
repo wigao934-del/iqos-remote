@@ -4,6 +4,9 @@ import SwiftUI
 import UserNotifications
 import CoreLocation
 import AppIntents
+import WidgetKit
+import ActivityKit
+import UIKit
 
 @main
 struct IQOSRemoteApp: App {
@@ -96,7 +99,7 @@ struct RootView: View {
         TabView {
             DeviceView().tabItem { Label("设备", systemImage: "dot.radiowaves.left.and.right") }
             SettingsView().tabItem { Label("控制", systemImage: "slider.horizontal.3") }
-            DebugView().tabItem { Label("调试", systemImage: "terminal") }
+            DataView().tabItem { Label("数据", systemImage: "chart.bar.fill") }
         }
         .tint(Theme.gold)
     }
@@ -120,6 +123,11 @@ struct DeviceView: View {
                         quickActions
                         deviceInfo
                         countersCard
+                    } else if m.chargerBattery != nil {
+                        batteryCard
+                        statsRow
+                        HistoryCard(puffCount: m.puffCount)
+                        CleaningCard(puffCount: m.puffCount)
                     } else {
                         connectCard
                         if m.state == .scanning || !m.found.isEmpty {
@@ -135,17 +143,34 @@ struct DeviceView: View {
             .refreshable { if m.state == .ready { await m.refreshAll() } }
             .onChange(of: m.chargerBattery) { _, v in
                 if let v, v < 20 { Notifier.lowBattery(v) }
+                let d = UserDefaults(suiteName: "group.com.example.iqosremote")
+                d?.set(v ?? 0, forKey: "charger")
+                d?.set(m.holderBattery ?? 0, forKey: "holder")
+                WidgetCenter.shared.reloadAllTimelines()
+                m.saveCache()
             }
             .onChange(of: m.state) { _, v in
-                if v == .ready { LocationSaver.save() }
+                if v == .ready {
+                    LocationSaver.save(); m.saveCache()
+                    UINotificationFeedbackGenerator().notificationOccurred(.success)
+                    AppStore.shared.onConnected(m)
+                }
             }
+            .onChange(of: m.puffCount) { old, new in
+                m.saveCache(); AppStore.shared.syncWidget(m); AppStore.shared.checkGoal(m)
+                if let old, let new, new > old {
+                    LiveActivityManager.shared.startIfNeeded(name: AppStore.shared.deviceName,
+                        holder: m.holderBattery, today: AppStore.shared.todayCount())
+                }
+            }
+            .onChange(of: m.holderBattery) { _, _ in AppStore.shared.syncWidget(m) }
         }
     }
 
     var header: some View {
         HStack(alignment: .center) {
             VStack(alignment: .leading, spacing: 3) {
-                Text("IQOS").font(.system(size: 30, weight: .bold, design: .rounded))
+                Text(AppStore.shared.deviceName).font(.system(size: 30, weight: .bold, design: .rounded))
                     .foregroundStyle(Theme.text)
                 HStack(spacing: 6) {
                     Circle().fill(statusColor).frame(width: 8, height: 8)
@@ -170,7 +195,7 @@ struct DeviceView: View {
     var statusText: String {
         switch m.state {
         case .bluetoothOff: "蓝牙未开启"
-        case .idle: m.savedID != nil && m.autoReconnect ? "等待已保存设备…" : "未连接"
+        case .idle: m.chargerBattery != nil ? "\(m.model.rawValue) · 上次连接" : (m.savedID != nil && m.autoReconnect ? "等待已保存设备…" : "未连接")
         case .scanning: "正在搜索…"
         case .connecting: "正在连接 \(m.deviceName ?? "")…"
         case .discovering: "正在读取服务…"
@@ -261,21 +286,6 @@ struct DeviceView: View {
                         .foregroundStyle(.white)
                         .padding(.vertical, 14).padding(.horizontal, 16)
                         .background(Theme.gold, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    }
-                    HStack(spacing: 12) {
-                        Button { m.setLocked(true) } label: {
-                            Label("上锁", systemImage: "lock.fill").frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(.bordered).tint(Theme.gold)
-                        Button { m.setLocked(false) } label: {
-                            Label("解锁", systemImage: "lock.open.fill").frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(.bordered).tint(Theme.gold)
-                    }
-                    if let locked = m.locked {
-                        Text(locked ? "当前已上锁" : "当前已解锁")
-                            .font(.footnote).foregroundStyle(Theme.sub)
-                            .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
             }
@@ -489,12 +499,14 @@ struct SettingsView: View {
                         VibrationSection()
                     }
 
+                    LockCard()
                     VStack(spacing: 12) {
                         SectionTitle(text: "连接")
                         Card {
                             ToggleRow(title: "自动连接 / 断线重连", isOn: $mb.autoReconnect)
                         }
                     }
+                    CustomNameRow()
                 }
                 .padding(.horizontal, 18)
                 .padding(.bottom, 28)
@@ -653,22 +665,7 @@ struct HistoryCard: View {
                         Text("从今天开始记录，明天就能看到趋势")
                             .font(.footnote).foregroundStyle(Theme.sub)
                     }
-                    HStack(alignment: .bottom, spacing: 10) {
-                        ForEach(days, id: \.0) { d in
-                            VStack(spacing: 6) {
-                                ZStack {
-                                    RoundedRectangle(cornerRadius: 6)
-                                        .fill(d.0 == "今天" ? Theme.text : Theme.gold)
-                                        .frame(width: 30, height: max(26, CGFloat(d.1) * 3.2))
-                                    Text("\(d.1)")
-                                        .font(.caption.weight(.bold)).foregroundStyle(.white)
-                                }
-                                Text(d.0).font(.caption2).foregroundStyle(Theme.sub)
-                            }
-                            .frame(maxWidth: .infinity)
-                        }
-                    }
-                    .frame(height: 110, alignment: .bottom)
+                    LineChart(days: days).frame(height: 130)
                 }
             }
         }
@@ -788,10 +785,491 @@ struct BatteryIQOSIntent: AppIntent {
 struct IQOSShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
         AppShortcut(intent: FindIQOSIntent(),
-                    phrases: ["用 \(.applicationName) 找 IQOS", "震动寻找 IQOS"],
+                    phrases: ["用 \(.applicationName) 找 IQOS", "让 \(.applicationName) 震动寻找"],
                     shortTitle: "找 IQOS", systemImageName: "iphone.radiowaves.left.and.right")
         AppShortcut(intent: BatteryIQOSIntent(),
-                    phrases: ["\(.applicationName) 电量", "IQOS 还有多少电"],
+                    phrases: ["\(.applicationName) 电量", "用 \(.applicationName) 看电量"],
                     shortTitle: "IQOS 电量", systemImageName: "battery.75percent")
+    }
+}
+
+// MARK: - AppStore (goal/flavor/cost/name/autolock/widget/liveactivity)
+
+@MainActor
+@Observable
+final class AppStore {
+    static let shared = AppStore()
+    var deviceName: String { didSet { UserDefaults.standard.set(deviceName, forKey: "customName") } }
+    var goal: Int { didSet { UserDefaults.standard.set(goal, forKey: "dailyGoal") } }
+    var autoLock: Bool { didSet { UserDefaults.standard.set(autoLock, forKey: "autoLock") } }
+    var flavor: String { didSet { UserDefaults.standard.set(flavor, forKey: "flavor") } }
+    var flavors: [String] { didSet { UserDefaults.standard.set(flavors, forKey: "flavors") } }
+    var pricePerStick: Double { didSet { UserDefaults.standard.set(pricePerStick, forKey: "pricePerStick") } }
+    var weeklyReport: Bool { didSet { UserDefaults.standard.set(weeklyReport, forKey: "weeklyReport"); scheduleWeekly() } }
+
+    init() {
+        let d = UserDefaults.standard
+        deviceName = d.string(forKey: "customName") ?? "IQOS"
+        goal = d.object(forKey: "dailyGoal") as? Int ?? 12
+        autoLock = d.object(forKey: "autoLock") as? Bool ?? true
+        flavor = d.string(forKey: "flavor") ?? "淡薄荷"
+        flavors = d.stringArray(forKey: "flavors") ?? ["淡薄荷", "浓原味"]
+        pricePerStick = d.object(forKey: "pricePerStick") as? Double ?? 1.7
+        weeklyReport = d.object(forKey: "weeklyReport") as? Bool ?? true
+    }
+
+    func dayCounts() -> [String: Int] {
+        UserDefaults.standard.dictionary(forKey: "dayCount") as? [String: Int] ?? [:]
+    }
+    func todayCount() -> Int {
+        let df = DateFormatter(); df.dateFormat = "yyyy-MM-dd"
+        return dayCounts()[df.string(from: Date())] ?? 0
+    }
+    func sum(days: Int) -> Int {
+        let counts = dayCounts(); let df = DateFormatter(); df.dateFormat = "yyyy-MM-dd"
+        return (0..<days).reduce(0) { acc, i in
+            let d = Calendar.current.date(byAdding: .day, value: -i, to: Date())!
+            return acc + (counts[df.string(from: d)] ?? 0)
+        }
+    }
+    func monthCount() -> Int {
+        let df = DateFormatter(); df.dateFormat = "yyyy-MM"
+        let prefix = df.string(from: Date())
+        return dayCounts().filter { $0.key.hasPrefix(prefix) }.values.reduce(0, +)
+    }
+
+    func syncWidget(_ m: IQOSManager) {
+        let d = UserDefaults(suiteName: "group.com.example.iqosremote")
+        d?.set(m.chargerBattery ?? 0, forKey: "charger")
+        d?.set(m.holderBattery ?? 0, forKey: "holder")
+        d?.set(todayCount(), forKey: "today")
+        d?.set(goal, forKey: "goal")
+        d?.set(sum(days: 7), forKey: "week")
+        d?.set(deviceName, forKey: "name")
+        d?.set(flavor, forKey: "flavor")
+        WidgetCenter.shared.reloadAllTimelines()
+    }
+
+    func checkGoal(_ m: IQOSManager) {
+        guard autoLock, todayCount() >= goal, m.state == .ready else { return }
+        let df = DateFormatter(); df.dateFormat = "yyyy-MM-dd"
+        let today = df.string(from: Date())
+        guard UserDefaults.standard.string(forKey: "autoLockedDay") != today else { return }
+        UserDefaults.standard.set(today, forKey: "autoLockedDay")
+        m.setLocked(true)
+        notify(title: "已达今日目标", body: "设备已自动锁定，明天0点解锁")
+    }
+
+    func onConnected(_ m: IQOSManager) {
+        syncWidget(m)
+        // 次日0点自动解锁：锁定日期不是今天则解锁
+        if let lockedDay = UserDefaults.standard.string(forKey: "autoLockedDay") {
+            let df = DateFormatter(); df.dateFormat = "yyyy-MM-dd"
+            if lockedDay != df.string(from: Date()) {
+                m.setLocked(false)
+                UserDefaults.standard.removeObject(forKey: "autoLockedDay")
+            }
+        }
+        checkGoal(m)
+    }
+
+    func notify(title: String, body: String) {
+        let c = UNUserNotificationCenter.current()
+        c.requestAuthorization(options: [.alert, .sound]) { ok, _ in
+            guard ok else { return }
+            let content = UNMutableNotificationContent()
+            content.title = title; content.body = body
+            c.add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
+        }
+    }
+
+    func scheduleWeekly() {
+        let c = UNUserNotificationCenter.current()
+        c.removePendingNotificationRequests(withIdentifiers: ["weeklyReport"])
+        guard weeklyReport else { return }
+        c.requestAuthorization(options: [.alert, .sound]) { ok, _ in
+            guard ok else { return }
+            let content = UNMutableNotificationContent()
+            content.title = "每周报告"
+            content.body = "打开 App 看看这周用了多少次"
+            var dc = DateComponents(); dc.weekday = 2; dc.hour = 9
+            let trigger = UNCalendarNotificationTrigger(dateMatching: dc, repeats: true)
+            c.add(UNNotificationRequest(identifier: "weeklyReport", content: content, trigger: trigger))
+        }
+    }
+}
+
+// MARK: - Live Activity
+
+struct IQOSActivityAttributes: ActivityAttributes {
+    struct ContentState: Codable, Hashable {
+        var endDate: Date
+        var holderBattery: Int
+        var todayCount: Int
+    }
+    var deviceName: String
+}
+
+final class LiveActivityManager {
+    static let shared = LiveActivityManager()
+    private var activity: Activity<IQOSActivityAttributes>?
+    func startIfNeeded(name: String, holder: Int?, today: Int) {
+        guard ActivityAuthorizationInfo().areActivitiesEnabled, activity == nil else { return }
+        let attrs = IQOSActivityAttributes(deviceName: name)
+        let state = IQOSActivityAttributes.ContentState(
+            endDate: Date().addingTimeInterval(360), holderBattery: holder ?? 0, todayCount: today)
+        activity = try? Activity.request(attributes: attrs, content: .init(state: state, staleDate: nil))
+    }
+    func end() {
+        Task { await activity?.end(nil, dismissalPolicy: .immediate); activity = nil }
+    }
+}
+
+// MARK: - Line chart with 10 dashed line
+
+struct LineChart: View {
+    let days: [(String, Int)]
+    var body: some View {
+        GeometryReader { geo in
+            let w = geo.size.width, h = geo.size.height - 22
+            let maxV = max(20, days.map(\.1).max() ?? 0)
+            let pts: [CGPoint] = days.enumerated().map { i, d in
+                CGPoint(x: w * CGFloat(i) / CGFloat(max(days.count - 1, 1)),
+                        y: h - h * CGFloat(d.1) / CGFloat(maxV))
+            }
+            let y10 = h - h * 10 / CGFloat(maxV)
+            ZStack(alignment: .topLeading) {
+                Path { p in p.move(to: CGPoint(x: 0, y: y10)); p.addLine(to: CGPoint(x: w, y: y10)) }
+                    .stroke(Color.red.opacity(0.45), style: StrokeStyle(lineWidth: 1.5, dash: [6, 5]))
+                Text("10").font(.caption2).foregroundStyle(Color.red.opacity(0.7))
+                    .position(x: w - 12, y: y10 - 10)
+                Path { p in
+                    guard let f = pts.first else { return }
+                    p.move(to: f); pts.dropFirst().forEach { p.addLine(to: $0) }
+                }.stroke(Theme.gold, style: StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round))
+                ForEach(Array(days.enumerated()), id: \.offset) { i, d in
+                    let pt = pts[i]
+                    Circle().fill(i == days.count - 1 ? Theme.text : Color.white)
+                        .overlay(Circle().stroke(i == days.count - 1 ? Theme.text : Theme.gold, lineWidth: 3))
+                        .frame(width: 11, height: 11).position(pt)
+                    Text("\(d.1)").font(.caption.weight(.medium)).foregroundStyle(Theme.text)
+                        .position(x: pt.x, y: pt.y - 18)
+                    Text(d.0).font(.caption2).foregroundStyle(Theme.sub)
+                        .position(x: pt.x, y: h + 12)
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Control extras
+
+struct LockCard: View {
+    @Environment(IQOSManager.self) private var m
+    @State private var store = AppStore.shared
+    var body: some View {
+        VStack(spacing: 12) {
+            SectionTitle(text: "设备锁")
+            Card {
+                VStack(alignment: .leading, spacing: 14) {
+                    Text(m.locked == true ? "当前已上锁" : "当前已解锁")
+                        .font(.footnote).foregroundStyle(Theme.sub)
+                    HStack(spacing: 12) {
+                        Button("上锁") { m.setLocked(true) }
+                            .frame(maxWidth: .infinity).padding(.vertical, 12)
+                            .background(Color.black.opacity(0.06), in: RoundedRectangle(cornerRadius: 14))
+                            .foregroundStyle(Theme.text)
+                        Button("解锁") { m.setLocked(false) }
+                            .frame(maxWidth: .infinity).padding(.vertical, 12)
+                            .background(Color.black.opacity(0.06), in: RoundedRectangle(cornerRadius: 14))
+                            .foregroundStyle(Theme.text)
+                    }
+                    Divider().overlay(Theme.cardStroke)
+                    Toggle(isOn: $store.autoLock) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("达标自动锁定").foregroundStyle(Theme.text)
+                            Text("到今日目标自动上锁，次日0点自动解锁")
+                                .font(.caption).foregroundStyle(Theme.sub)
+                        }
+                    }.tint(.green)
+                }
+            }
+        }
+    }
+}
+
+struct CustomNameRow: View {
+    @State private var store = AppStore.shared
+    @State private var editing = false
+    @State private var draft = ""
+    var body: some View {
+        Card {
+            Button {
+                draft = store.deviceName; editing = true
+            } label: {
+                HStack {
+                    Text("自定义设备名称").foregroundStyle(Theme.text)
+                    Spacer()
+                    Text(store.deviceName).foregroundStyle(Theme.sub)
+                    Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(Theme.sub)
+                }
+            }
+        }
+        .alert("自定义设备名称", isPresented: $editing) {
+            TextField("名称", text: $draft)
+            Button("取消", role: .cancel) {}
+            Button("保存") { if !draft.isEmpty { store.deviceName = draft } }
+        }
+    }
+}
+
+// MARK: - Data tab
+
+struct DataView: View {
+    @Environment(IQOSManager.self) private var m
+    @State private var store = AppStore.shared
+    @State private var showGoalMenu = false
+    @State private var newFlavor = ""
+    @State private var addingFlavor = false
+
+    var body: some View {
+        NavigationStack {
+            ZStack(alignment: .topTrailing) {
+                ScrollView {
+                    VStack(spacing: 18) {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text("数据").font(.system(size: 30, weight: .bold, design: .rounded))
+                                    .foregroundStyle(Theme.text)
+                                Text("\(store.deviceName) · \(m.state == .ready ? "已连接" : "上次连接")")
+                                    .font(.subheadline).foregroundStyle(Theme.sub)
+                            }
+                            Spacer()
+                        }.padding(.top, 12)
+
+                        Card {
+                            VStack(spacing: 0) {
+                                summaryRow("本周汇总", "\(store.sum(days: 7))根")
+                                Divider().overlay(Theme.cardStroke)
+                                summaryRow("本月汇总", "\(store.monthCount())根")
+                                Divider().overlay(Theme.cardStroke)
+                                summaryRow("累计汇总", "\(m.puffCount ?? 0)根")
+                                Divider().overlay(Theme.cardStroke)
+                                NavigationLink { CostView() } label: {
+                                    summaryRow("花费统计", "本月 ¥\(String(format: "%.0f", Double(store.monthCount()) * store.pricePerStick))")
+                                }
+                            }
+                        }
+
+                        goalCard
+                        flavorCard
+
+                        Card {
+                            VStack(spacing: 0) {
+                                summaryRow("我的设备", "1台")
+                                Divider().overlay(Theme.cardStroke)
+                                Toggle(isOn: $store.weeklyReport) {
+                                    Text("每周报告推送").foregroundStyle(Theme.text)
+                                }.tint(.green).padding(.vertical, 8)
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 18).padding(.bottom, 28)
+                }
+                .background(Theme.sky)
+                .navigationBarHidden(true)
+
+            }
+            .onAppear { store.syncWidget(m) }
+        }
+    }
+
+    func summaryRow(_ t: String, _ v: String) -> some View {
+        HStack {
+            Text(t).foregroundStyle(Theme.text)
+            Spacer()
+            Text(v).foregroundStyle(Theme.sub)
+            Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(Theme.sub)
+        }.padding(.vertical, 12)
+    }
+
+    var goalCard: some View {
+        let today = store.todayCount()
+        return Card {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text("今日目标").font(.footnote).foregroundStyle(Theme.sub)
+                    Spacer()
+                    Menu {
+                        ForEach(1...20, id: \.self) { n in
+                            Button {
+                                store.goal = n
+                                store.syncWidget(m)
+                            } label: {
+                                if n == store.goal {
+                                    Label("\(n)根", systemImage: "checkmark")
+                                } else {
+                                    Text("\(n)根")
+                                }
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text("\(store.goal)根")
+                            Image(systemName: "chevron.down").font(.caption2)
+                        }
+                        .padding(.horizontal, 14).padding(.vertical, 6)
+                        .background(Color.black.opacity(0.06), in: Capsule())
+                        .foregroundStyle(Theme.text)
+                    }
+                }
+                Text("\(today) / \(store.goal)根\(today >= store.goal ? " · 已达目标" : " · 还可抽\(store.goal - today)根")")
+                    .font(.system(size: 24, weight: .light))
+                    .foregroundStyle(today >= store.goal ? .red : Theme.text)
+                GeometryReader { geo in
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(Color.black.opacity(0.08))
+                        Capsule().fill(today >= store.goal ? Color.red : Theme.green)
+                            .frame(width: geo.size.width * CGFloat(min(today, store.goal)) / CGFloat(max(store.goal, 1)))
+                    }
+                }.frame(height: 7)
+                HStack {
+                    Text("达标自动锁定").font(.footnote).foregroundStyle(Theme.sub)
+                    Spacer()
+                    Text(store.autoLock ? "已开启" : "已关闭")
+                        .font(.footnote)
+                        .foregroundStyle(store.autoLock ? Color(red: 0.19, green: 0.66, blue: 0.32) : Theme.sub)
+                }
+            }
+        }
+    }
+
+    var flavorCard: some View {
+        Card {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("当前口味").font(.footnote).foregroundStyle(Theme.sub)
+                FlowChips(items: store.flavors, selected: store.flavor) { store.flavor = $0 }
+                Button("＋ 自定义") { addingFlavor = true }
+                    .font(.subheadline).foregroundStyle(Theme.gold)
+            }
+        }
+        .alert("自定义口味", isPresented: $addingFlavor) {
+            TextField("口味名称", text: $newFlavor)
+            Button("取消", role: .cancel) {}
+            Button("添加") {
+                if !newFlavor.isEmpty, !store.flavors.contains(newFlavor) {
+                    store.flavors.append(newFlavor); store.flavor = newFlavor
+                }
+                newFlavor = ""
+            }
+        }
+    }
+}
+
+struct FlowChips: View {
+    let items: [String]; let selected: String; let onTap: (String) -> Void
+    var body: some View {
+        HStack(spacing: 8) {
+            ForEach(items, id: \.self) { f in
+                Button(f) { onTap(f) }
+                    .padding(.horizontal, 16).padding(.vertical, 8)
+                    .background(f == selected ? Theme.gold : Color.black.opacity(0.06), in: Capsule())
+                    .foregroundStyle(f == selected ? .white : Theme.text)
+            }
+        }
+    }
+}
+
+// MARK: - Cost
+
+struct CostView: View {
+    @Environment(IQOSManager.self) private var m
+    @State private var store = AppStore.shared
+    @State private var showPrice = false
+    @State private var amount = ""
+    @State private var unitPack = true
+
+    func money(_ sticks: Int) -> String { String(format: "¥%.1f", Double(sticks) * store.pricePerStick) }
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 18) {
+                Card {
+                    VStack(spacing: 0) {
+                        row("今日", money(store.todayCount()))
+                        Divider().overlay(Theme.cardStroke)
+                        row("本周", money(store.sum(days: 7)))
+                        Divider().overlay(Theme.cardStroke)
+                        row("本月", money(store.monthCount()))
+                        Divider().overlay(Theme.cardStroke)
+                        HStack {
+                            Text("总花费").fontWeight(.semibold).foregroundStyle(Theme.text)
+                            Spacer()
+                            Text(money(m.puffCount ?? 0)).fontWeight(.semibold).foregroundStyle(Theme.text)
+                            Button("设置烟弹价格") {
+                                withAnimation(.spring(duration: 0.35)) { showPrice.toggle() }
+                            }.font(.subheadline).foregroundStyle(Theme.gold)
+                        }.padding(.vertical, 12)
+                    }
+                }
+                if showPrice {
+                    Card {
+                        VStack(alignment: .leading, spacing: 14) {
+                            Text("设置烟弹价格").font(.footnote).foregroundStyle(Theme.sub)
+                            HStack(spacing: 12) {
+                                HStack {
+                                    TextField("金额", text: $amount)
+                                        .keyboardType(.decimalPad)
+                                        .font(.title3)
+                                    Text("元").foregroundStyle(Theme.sub)
+                                }
+                                .padding(12)
+                                .background(Color.white, in: RoundedRectangle(cornerRadius: 12))
+                                Picker("", selection: $unitPack) {
+                                    Text("包").tag(true)
+                                    Text("条").tag(false)
+                                }.pickerStyle(.segmented).frame(width: 130)
+                            }
+                            if let v = Double(amount), v > 0 {
+                                Text(unitPack ? "一包20根 → ¥\(String(format: "%.2f", v / 20))/根"
+                                              : "一条200根 → ¥\(String(format: "%.2f", v / 200))/根")
+                                    .font(.caption).foregroundStyle(Theme.sub)
+                            }
+                            Button("保存") {
+                                if let v = Double(amount), v > 0 {
+                                    store.pricePerStick = v / (unitPack ? 20 : 200)
+                                }
+                                withAnimation { showPrice = false }
+                            }
+                            .frame(maxWidth: .infinity).padding(.vertical, 13)
+                            .background(Theme.gold, in: RoundedRectangle(cornerRadius: 14))
+                            .foregroundStyle(.white).fontWeight(.semibold)
+                        }
+                    }
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                } else {
+                    VStack(spacing: 14) {
+                        ZStack {
+                            Circle().stroke(Theme.gold.opacity(0.55), lineWidth: 3).frame(width: 46, height: 46)
+                            Circle().fill(Theme.gold).frame(width: 10, height: 10)
+                        }
+                        Text("少抽一根，多练一组").font(.headline).tracking(2).foregroundStyle(Theme.text)
+                        Text("今天也比昨天好一点").font(.caption).foregroundStyle(Theme.sub)
+                    }
+                    .frame(maxWidth: .infinity).padding(.vertical, 70)
+                }
+            }
+            .padding(.horizontal, 18).padding(.bottom, 28)
+        }
+        .background(Theme.sky)
+        .navigationTitle("花费统计")
+    }
+
+    func row(_ t: String, _ v: String) -> some View {
+        HStack {
+            Text(t).foregroundStyle(Theme.text)
+            Spacer()
+            Text(v).foregroundStyle(Theme.sub)
+        }.padding(.vertical, 12)
     }
 }
