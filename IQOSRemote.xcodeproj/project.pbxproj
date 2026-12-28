@@ -160,7 +160,7 @@
 				CURRENT_PROJECT_VERSION = 1;
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_KEY_CFBundleDisplayName = "IQOS Remote";
+				INFOPLIST_KEY_CFBundleDisplayName = "StickLog";
 				INFOPLIST_KEY_NSSupportsLiveActivities = YES;
 				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "记录 IQOS 上次连接位置，方便找回";
 				INFOPLIST_KEY_NSBluetoothAlwaysUsageDescription = "用于通过蓝牙连接和控制你的 IQOS 设备";
@@ -188,7 +188,7 @@
 				CURRENT_PROJECT_VERSION = 1;
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_KEY_CFBundleDisplayName = "IQOS Remote";
+				INFOPLIST_KEY_CFBundleDisplayName = "StickLog";
 				INFOPLIST_KEY_NSSupportsLiveActivities = YES;
 				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "记录 IQOS 上次连接位置，方便找回";
 				INFOPLIST_KEY_NSBluetoothAlwaysUsageDescription = "用于通过蓝牙连接和控制你的 IQOS 设备";
