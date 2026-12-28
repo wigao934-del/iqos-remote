@@ -31,8 +31,8 @@ enum Theme {
     }
     static let card = Color.white.opacity(0.55)
     static let cardStroke = Color.white.opacity(0.75)
-    static let gold = Color(red: 0.04, green: 0.52, blue: 1.0)
-    static let goldLight = Color(red: 0.35, green: 0.70, blue: 1.0)
+    static let gold = Color(red: 0.16, green: 0.72, blue: 0.32)
+    static let goldLight = Color(red: 0.35, green: 0.85, blue: 0.45)
     static let text = Color(red: 0.11, green: 0.11, blue: 0.12)
     static let sub = Color.black.opacity(0.5)
     static let green = Color(red: 0.19, green: 0.82, blue: 0.35)
@@ -101,7 +101,7 @@ struct RootView: View {
             SettingsView().tabItem { Label("控制", systemImage: "slider.horizontal.3") }
             DataView().tabItem { Label("数据", systemImage: "chart.bar.fill") }
         }
-        .tint(Theme.gold)
+        .tint(.green)
     }
 }
 
@@ -159,6 +159,7 @@ struct DeviceView: View {
             .onChange(of: m.puffCount) { old, new in
                 m.saveCache(); AppStore.shared.syncWidget(m); AppStore.shared.checkGoal(m)
                 if let old, let new, new > old {
+                    AppStore.shared.recordStick()
                     LiveActivityManager.shared.startIfNeeded(name: AppStore.shared.deviceName,
                         holder: m.holderBattery, today: AppStore.shared.todayCount())
                 }
@@ -178,7 +179,7 @@ struct DeviceView: View {
                 }
             }
             Spacer()
-            if m.busy { ProgressView().tint(Theme.gold) }
+            if m.busy { ProgressView().tint(.green) }
             if m.state == .ready {
                 Button { Task { await m.refreshAll() } } label: {
                     Image(systemName: "arrow.clockwise")
@@ -346,9 +347,9 @@ struct DeviceView: View {
                 switch m.state {
                 case .scanning:
                     Button("停止搜索") { m.stopScan() }
-                        .buttonStyle(.bordered).tint(Theme.gold)
+                        .buttonStyle(.bordered).tint(.green)
                 case .connecting, .discovering:
-                    ProgressView().tint(Theme.gold)
+                    ProgressView().tint(.green)
                 default:
                     Button {
                         m.startScan()
@@ -356,7 +357,7 @@ struct DeviceView: View {
                         Text("搜索 IQOS").fontWeight(.semibold)
                             .frame(maxWidth: .infinity).padding(.vertical, 6)
                     }
-                    .buttonStyle(.borderedProminent).tint(Theme.gold)
+                    .buttonStyle(.borderedProminent).tint(.green)
                     .foregroundStyle(.black)
                     .disabled(m.state == .bluetoothOff)
                 }
@@ -374,7 +375,7 @@ struct DeviceView: View {
             Card {
                 if m.found.isEmpty {
                     HStack(spacing: 10) {
-                        ProgressView().tint(Theme.gold)
+                        ProgressView().tint(.green)
                         Text("搜索中… 请开盖唤醒 IQOS").foregroundStyle(Theme.sub)
                     }
                 } else {
@@ -500,6 +501,14 @@ struct SettingsView: View {
                     }
 
                     LockCard()
+                    Card {
+                        Toggle(isOn: Binding(get: { AppStore.shared.intervalReminder }, set: { AppStore.shared.intervalReminder = $0 })) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("间隔提醒").foregroundStyle(Theme.text)
+                                Text("超过2小时鼓励，1小时内连抽提醒").font(.caption).foregroundStyle(Theme.sub)
+                            }
+                        }.tint(.green)
+                    }
                     VStack(spacing: 12) {
                         SectionTitle(text: "连接")
                         Card {
@@ -524,7 +533,7 @@ struct ToggleRow: View {
         Toggle(isOn: $isOn) {
             Text(title).foregroundStyle(Theme.text)
         }
-        .tint(Theme.gold)
+        .tint(.green)
     }
 }
 
@@ -610,7 +619,7 @@ struct DebugView: View {
                         .autocorrectionDisabled()
                         .foregroundStyle(Theme.text)
                     Button("发送") { m.sendRaw(hex) }
-                        .buttonStyle(.borderedProminent).tint(Theme.gold)
+                        .buttonStyle(.borderedProminent).tint(.green)
                         .foregroundStyle(.black)
                         .disabled(m.state != .ready || hex.isEmpty)
                 }
@@ -711,9 +720,9 @@ struct CleaningCard: View {
                         Button("已清洁") {
                             lastClean = puffCount ?? lastClean
                             UserDefaults.standard.set(lastClean, forKey: "lastCleanPuff")
-                        }.tint(Theme.gold)
+                        }.tint(.green)
                     }
-                    ProgressView(value: Double(min(since, 200)), total: 200).tint(Theme.gold)
+                    ProgressView(value: Double(min(since, 200)), total: 200).tint(.green)
                     if let loc = UserDefaults.standard.string(forKey: "lastLocation") {
                         Text("上次连接位置：\(loc)").font(.footnote).foregroundStyle(Theme.sub)
                     }
@@ -806,6 +815,9 @@ final class AppStore {
     var flavors: [String] { didSet { UserDefaults.standard.set(flavors, forKey: "flavors") } }
     var pricePerStick: Double { didSet { UserDefaults.standard.set(pricePerStick, forKey: "pricePerStick") } }
     var weeklyReport: Bool { didSet { UserDefaults.standard.set(weeklyReport, forKey: "weeklyReport"); scheduleWeekly() } }
+    var intervalReminder: Bool { didSet { UserDefaults.standard.set(intervalReminder, forKey: "intervalReminder") } }
+    var savingsName: String { didSet { UserDefaults.standard.set(savingsName, forKey: "savingsName") } }
+    var savingsAmount: Double { didSet { UserDefaults.standard.set(savingsAmount, forKey: "savingsAmount") } }
 
     init() {
         let d = UserDefaults.standard
@@ -816,6 +828,9 @@ final class AppStore {
         flavors = d.stringArray(forKey: "flavors") ?? ["淡薄荷", "浓原味"]
         pricePerStick = d.object(forKey: "pricePerStick") as? Double ?? 1.7
         weeklyReport = d.object(forKey: "weeklyReport") as? Bool ?? true
+        intervalReminder = d.object(forKey: "intervalReminder") as? Bool ?? true
+        savingsName = d.string(forKey: "savingsName") ?? "一双跑鞋"
+        savingsAmount = d.object(forKey: "savingsAmount") as? Double ?? 899
     }
 
     func dayCounts() -> [String: Int] {
@@ -838,6 +853,68 @@ final class AppStore {
         return dayCounts().filter { $0.key.hasPrefix(prefix) }.values.reduce(0, +)
     }
 
+    func stickLog() -> [Date] {
+        (UserDefaults.standard.array(forKey: "stickLog") as? [Double] ?? []).map { Date(timeIntervalSince1970: $0) }
+    }
+    func recordStick() {
+        var log = stickLog()
+        let last = log.last
+        log.append(Date())
+        if log.count > 5000 { log.removeFirst(log.count - 5000) }
+        UserDefaults.standard.set(log.map { $0.timeIntervalSince1970 }, forKey: "stickLog")
+        if intervalReminder, let last {
+            let gap = Date().timeIntervalSince(last)
+            if gap > 7200 { notify(title: "间隔不错", body: "距上一根超过2小时，保持住") }
+            else if gap < 3600 { notify(title: "间隔有点短", body: "距上一根不到1小时，慢一点") }
+        }
+        checkBadges()
+    }
+    func savedMoney() -> Double {
+        // 少抽 = 目标内省下：按记录天数 * goal - 实际根数
+        let counts = dayCounts()
+        guard !counts.isEmpty else { return 0 }
+        let saved = max(0, counts.count * goal - counts.values.reduce(0, +))
+        return Double(saved) * pricePerStick
+    }
+    func checkBadges() {
+        let unlocked = badges().filter { $0.unlocked }.map { $0.id }
+        let known = UserDefaults.standard.stringArray(forKey: "knownBadges") ?? []
+        var dates = UserDefaults.standard.dictionary(forKey: "badgeDates") as? [String: Double] ?? [:]
+        for b in badges() where b.unlocked {
+            if dates[b.id] == nil { dates[b.id] = Date().timeIntervalSince1970 }
+            if !known.contains(b.id) { notify(title: "徽章解锁", body: b.name) }
+        }
+        UserDefaults.standard.set(dates, forKey: "badgeDates")
+        UserDefaults.standard.set(unlocked, forKey: "knownBadges")
+    }
+    func badges() -> [Badge] {
+        let counts = dayCounts()
+        let df = DateFormatter(); df.dateFormat = "yyyy-MM-dd"
+        var streak = 0
+        for i in 1...30 {
+            let d = Calendar.current.date(byAdding: .day, value: -i, to: Date())!
+            if let c = counts[df.string(from: d)], c <= goal { streak += 1 } else { break }
+        }
+        let best = counts.values.min() ?? 99
+        let thisWeek = sum(days: 7), lastWeek = sum(days: 14) - thisWeek
+        let log = stickLog()
+        var maxGap: Double = 0
+        for i in 1..<max(log.count, 1) { maxGap = max(maxGap, log[i].timeIntervalSince(log[i-1])) }
+        let lateFree = (1...7).allSatisfy { i in
+            let day = Calendar.current.date(byAdding: .day, value: -i, to: Date())!
+            return !log.contains { Calendar.current.isDate($0, inSameDayAs: day) && Calendar.current.component(.hour, from: $0) >= 22 }
+        } && log.count > 20
+        return [
+            Badge(id: "streak3", emoji: "🔥", name: "三日克制", desc: "连续3天达标", colors: [.orange, .red], unlocked: streak >= 3, progress: "还差\(max(0,3-streak))天", mark: "3", hexagon: true),
+            Badge(id: "best", emoji: "🏆", name: "单日最少", desc: "纪录\(best == 99 ? 0 : best)根", colors: [.yellow, .orange], unlocked: best <= goal, progress: "达标一天解锁", mark: "6", hexagon: false),
+            Badge(id: "drop", emoji: "🌱", name: "周降20%", desc: "越抽越少", colors: [.green, .teal], unlocked: lastWeek > 0 && Double(thisWeek) <= Double(lastWeek) * 0.8, progress: "本周\(thisWeek)/上周\(lastWeek)", mark: "20%", hexagon: true),
+            Badge(id: "streak7", emoji: "🌙", name: "七日克制", desc: "连续7天达标", colors: [.indigo, .blue], unlocked: streak >= 7, progress: "还差\(max(0,7-streak))天", mark: "7", hexagon: true),
+            Badge(id: "pig", emoji: "¥", name: "花费可控", desc: "本月花费达标", colors: [.pink, .purple], unlocked: Double(monthCount()) * pricePerStick <= savingsAmount, progress: "本月¥\(Int(Double(monthCount()) * pricePerStick))", mark: "¥", hexagon: false),
+            Badge(id: "gap", emoji: "⏰", name: "间隔大师", desc: "单次间隔4h", colors: [.cyan, .blue], unlocked: maxGap >= 14400, progress: "最长\(String(format: "%.1f", maxGap/3600))h", mark: "4h", hexagon: true),
+            Badge(id: "owl", emoji: "🦉", name: "早睡鸟", desc: "22点后不抽×7", colors: [.purple, .indigo], unlocked: lateFree, progress: "坚持一周", mark: "22", hexagon: false),
+            Badge(id: "shoe", emoji: "14", name: "两周克制", desc: "连续14天达标", colors: [.orange, .yellow], unlocked: streak >= 14, progress: "还差\(max(0,14-streak))天", mark: "14", hexagon: true),
+        ]
+    }
     func syncWidget(_ m: IQOSManager) {
         let d = UserDefaults(suiteName: "group.com.example.iqosremote")
         d?.set(m.chargerBattery ?? 0, forKey: "charger")
@@ -1049,11 +1126,11 @@ struct DataView: View {
 
                         Card {
                             VStack(spacing: 0) {
-                                summaryRow("本周汇总", "\(store.sum(days: 7))根")
+                                NavigationLink { SummaryDetailView(kind: .week) } label: { summaryRow("本周汇总", "\(store.sum(days: 7))根") }
                                 Divider().overlay(Theme.cardStroke)
-                                summaryRow("本月汇总", "\(store.monthCount())根")
+                                NavigationLink { SummaryDetailView(kind: .month) } label: { summaryRow("本月汇总", "\(store.monthCount())根") }
                                 Divider().overlay(Theme.cardStroke)
-                                summaryRow("累计汇总", "\(m.puffCount ?? 0)根")
+                                NavigationLink { SummaryDetailView(kind: .total) } label: { summaryRow("累计汇总", "\(m.puffCount ?? 0)根") }
                                 Divider().overlay(Theme.cardStroke)
                                 NavigationLink { CostView() } label: {
                                     summaryRow("花费统计", "本月 ¥\(String(format: "%.0f", Double(store.monthCount()) * store.pricePerStick))")
@@ -1062,11 +1139,18 @@ struct DataView: View {
                         }
 
                         goalCard
+                        BadgeWallCard()
+                        SpendingCard()
+                        HeatmapCard()
                         flavorCard
 
                         Card {
                             VStack(spacing: 0) {
                                 summaryRow("我的设备", "1台")
+                                Divider().overlay(Theme.cardStroke)
+                                NavigationLink { ShareCardView(annual: false) } label: { summaryRow("战绩卡分享", "生成图片") }
+                                Divider().overlay(Theme.cardStroke)
+                                NavigationLink { ShareCardView(annual: true) } label: { summaryRow("年度报告", "生成长图") }
                                 Divider().overlay(Theme.cardStroke)
                                 Toggle(isOn: $store.weeklyReport) {
                                     Text("每周报告推送").foregroundStyle(Theme.text)
@@ -1271,5 +1355,404 @@ struct CostView: View {
             Spacer()
             Text(v).foregroundStyle(Theme.sub)
         }.padding(.vertical, 12)
+    }
+}
+
+// MARK: - Badges / Savings / Heatmap / Share
+
+struct Badge: Identifiable {
+    let id: String; let emoji: String; let name: String; let desc: String
+    let colors: [Color]; let unlocked: Bool; let progress: String; var mark: String = ""; var hexagon: Bool = true
+}
+
+struct BadgeWallCard: View {
+    @State private var store = AppStore.shared
+    var body: some View {
+        Card {
+            VStack(alignment: .leading, spacing: 14) {
+                Text("成就徽章").font(.headline).foregroundStyle(Theme.text)
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 4), spacing: 16) {
+                    ForEach(store.badges()) { b in
+                      NavigationLink { BadgeDetailView(badge: b) } label: {
+                        VStack(spacing: 5) {
+                            BadgeArt(badge: b).frame(width: 64, height: 64)
+                            .saturation(b.unlocked ? 1 : 0).opacity(b.unlocked ? 1 : 0.4)
+                            Text(b.name).font(.caption2).fontWeight(.bold).foregroundStyle(Theme.text)
+                            Text(b.unlocked ? b.desc : b.progress).font(.system(size: 9)).foregroundStyle(Theme.sub)
+                        }
+                      }.buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+    }
+}
+
+struct SpendingCard: View {
+    @State private var store = AppStore.shared
+    @State private var editing = false
+    @State private var amount = ""
+    func spend(_ sticks: Int) -> Double { Double(sticks) * store.pricePerStick }
+    var body: some View {
+        Card {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text("花费进度").font(.headline).foregroundStyle(Theme.text)
+                    Spacer()
+                    Button(editing ? "完成" : "设置月预算") {
+                        if editing, let a = Double(amount), a > 0 { store.savingsAmount = a }
+                        editing.toggle()
+                    }.font(.caption)
+                }
+                HStack {
+                    Text("本月已花 ¥\(Int(spend(store.monthCount())))").foregroundStyle(Theme.text)
+                    Spacer()
+                    Text("预算 ¥\(Int(store.savingsAmount))").foregroundStyle(Theme.sub)
+                }.font(.subheadline)
+                ProgressView(value: min(1, spend(store.monthCount()) / max(1, store.savingsAmount)))
+                    .tint(spend(store.monthCount()) > store.savingsAmount ? .red : .green)
+                HStack {
+                    Text("今日 ¥\(String(format: "%.1f", spend(store.todayCount())))")
+                    Spacer()
+                    Text("本周 ¥\(Int(spend(store.sum(days: 7))))")
+                    Spacer()
+                    Text("剩余 ¥\(Int(max(0, store.savingsAmount - spend(store.monthCount()))))")
+                }.font(.caption).foregroundStyle(Theme.sub)
+                if editing {
+                    TextField("月预算金额¥", text: $amount).keyboardType(.numberPad).textFieldStyle(.roundedBorder)
+                }
+            }
+        }
+    }
+}
+
+struct HeatmapCard: View {
+    @State private var store = AppStore.shared
+    var body: some View {
+        let log = store.stickLog()
+        let weekAgo = Calendar.current.date(byAdding: .day, value: -7, to: Date())!
+        let recent = log.filter { $0 > weekAgo }
+        Card {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("时段热力图 · 本周").font(.headline).foregroundStyle(Theme.text)
+                if recent.isEmpty {
+                    Text("连接使用后开始记录时段").font(.caption).foregroundStyle(Theme.sub)
+                } else {
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 3), count: 12), spacing: 3) {
+                        ForEach(0..<84, id: \.self) { i in
+                            let day = i / 12, slot = i % 12
+                            let n = recent.filter {
+                                Calendar.current.component(.weekday, from: $0) == day + 1 &&
+                                Calendar.current.component(.hour, from: $0) / 2 == slot
+                            }.count
+                            RoundedRectangle(cornerRadius: 3)
+                                .fill(n == 0 ? Color.green.opacity(0.08) : Color.green.opacity(min(1, 0.25 + Double(n) * 0.25)))
+                                .frame(height: 14)
+                        }
+                    }
+                    let peak = Dictionary(grouping: recent) { Calendar.current.component(.hour, from: $0) }
+                        .max { $0.value.count < $1.value.count }
+                    if let peak { Text("高峰时段 \(peak.key)点 · \(peak.value.count)根").font(.caption).foregroundStyle(Theme.sub) }
+                }
+            }
+        }
+    }
+}
+
+struct ShareCardView: View {
+    let annual: Bool
+    @State private var store = AppStore.shared
+    @State private var image: Image?
+    var card: some View {
+        VStack(spacing: 16) {
+            Text(store.deviceName).font(.system(size: 28, weight: .bold, design: .rounded))
+            Text(annual ? "年度报告" : "今日战绩").foregroundStyle(.secondary)
+            if annual {
+                Text("\(store.dayCounts().values.reduce(0, +))").font(.system(size: 56, weight: .bold, design: .rounded))
+                Text("全年总根数 · 总花费 ¥\(Int(Double(store.dayCounts().values.reduce(0, +)) * store.pricePerStick))")
+                Text("本月花费 ¥\(Int(Double(store.monthCount()) * store.pricePerStick))")
+            } else {
+                Text("\(store.todayCount()) / \(store.goal)根").font(.system(size: 44, weight: .bold, design: .rounded))
+                Text("本周 \(store.sum(days: 7))根 · 本周花费 ¥\(Int(Double(store.sum(days: 7)) * store.pricePerStick))")
+            }
+            HStack(spacing: 8) {
+                ForEach(store.badges().filter { $0.unlocked }) { b in
+                    BadgeArt(badge: b).frame(width: 48, height: 48)
+                }
+            }
+            Text("少抽一根，多练一组").font(.caption).foregroundStyle(.secondary)
+        }
+        .padding(28).frame(width: 340)
+        .background(RoundedRectangle(cornerRadius: 24).fill(.white))
+    }
+    var body: some View {
+        VStack(spacing: 20) {
+            card.shadow(radius: 8)
+            if let image {
+                ShareLink(item: image, preview: SharePreview(annual ? "年度报告" : "战绩卡", image: image)) {
+                    Text("分享图片").fontWeight(.bold)
+                }
+            }
+        }
+        .padding().background(Theme.sky)
+        .onAppear {
+            let renderer = ImageRenderer(content: card)
+            renderer.scale = 3
+            if let ui = renderer.uiImage { image = Image(uiImage: ui) }
+        }
+    }
+}
+
+struct Hexagon: Shape {
+    func path(in r: CGRect) -> Path {
+        var p = Path()
+        let pts = [(0.5,0.02),(0.92,0.26),(0.92,0.74),(0.5,0.98),(0.08,0.74),(0.08,0.26)]
+        for (i,pt) in pts.enumerated() {
+            let point = CGPoint(x: r.minX + pt.0 * r.width, y: r.minY + pt.1 * r.height)
+            if i == 0 { p.move(to: point) } else { p.addLine(to: point) }
+        }
+        p.closeSubpath(); return p
+    }
+}
+
+struct BadgeArt: View {
+    let badge: Badge
+    var gold: LinearGradient {
+        LinearGradient(colors: [Color(red:0.96,green:0.83,blue:0.39), Color(red:0.79,green:0.59,blue:0.18), Color(red:0.98,green:0.89,blue:0.61)],
+                       startPoint: .topLeading, endPoint: .bottomTrailing)
+    }
+    var body: some View {
+        ZStack {
+            if badge.hexagon {
+                Hexagon().fill(gold)
+                Hexagon().fill(LinearGradient(colors: badge.colors, startPoint: .topLeading, endPoint: .bottomTrailing))
+                    .padding(3.5)
+                Hexagon().fill(Color.white.opacity(0.22))
+                    .padding(3.5).mask(Rectangle().frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading).offset(x: -18))
+            } else {
+                Circle().fill(gold)
+                Circle().fill(Color(red:1,green:0.97,blue:0.93)).padding(3.5)
+                Circle().fill(LinearGradient(colors: badge.colors, startPoint: .topLeading, endPoint: .bottomTrailing))
+                    .padding(3.5).offset(x: -7, y: 6).mask(Circle().padding(3.5))
+                Circle().stroke(gold, lineWidth: 2.5).padding(14).offset(x: 8, y: 2)
+            }
+            Text(badge.mark)
+                .font(.system(size: badge.mark.count > 2 ? 17 : 26, weight: .heavy, design: .rounded))
+                .foregroundStyle(gold)
+                .shadow(color: .black.opacity(0.18), radius: 1, y: 1)
+        }
+        .shadow(color: .black.opacity(0.18), radius: 4, y: 3)
+    }
+}
+
+struct BadgeDetailView: View {
+    let badge: Badge
+    @State private var angle: Double = 0
+    @State private var dragStart: Double = 0
+    var detail: String {
+        switch badge.id {
+        case "streak3": return "连续3天每日根数不超过今日目标即可解锁。克制不是戒掉，是自己说了算。"
+        case "best": return "单日根数创下新低并达标。纪录会一直刷新，看看你能压到几根。"
+        case "drop": return "本周总根数比上周减少20%以上。趋势比单日更重要。"
+        case "streak7": return "连续7天达标。一整周都守住目标，习惯开始成型。"
+        case "pig": return "本月花费不超过月预算。钱花在哪，心里有数。"
+        case "gap": return "两根之间间隔超过4小时。间隔拉长，依赖就变轻。"
+        case "owl": return "连续7天22点后不使用。睡前那根最难放下，放下就是赢。"
+        case "shoe": return "连续14天达标。两周克制，离一个月不远了。"
+        default: return badge.desc
+        }
+    }
+    var unlockDate: String {
+        let dates = UserDefaults.standard.dictionary(forKey: "badgeDates") as? [String: Double] ?? [:]
+        guard badge.unlocked, let t = dates[badge.id] else { return "尚未获得" }
+        let df = DateFormatter(); df.dateFormat = "yyyy/MM/dd"
+        return df.string(from: Date(timeIntervalSince1970: t))
+    }
+    var flipped: Bool { cos(angle * .pi / 180) < 0 }
+    var body: some View {
+        VStack(spacing: 24) {
+            Text(badge.name).font(.system(size: 26, weight: .bold, design: .rounded)).foregroundStyle(Theme.text)
+            ZStack {
+                BadgeArt(badge: badge).frame(width: 190, height: 190)
+                    .opacity(flipped ? 0 : 1)
+                ZStack {
+                    if badge.hexagon { Hexagon().fill(Color(red:0.17,green:0.18,blue:0.21)) }
+                    else { Circle().fill(Color(red:0.17,green:0.18,blue:0.21)) }
+                    VStack(spacing: 6) {
+                        Text("获得日期").font(.caption).foregroundStyle(Color(red:0.96,green:0.83,blue:0.39))
+                        Text(unlockDate).font(.headline).foregroundStyle(.white)
+                    }
+                }
+                .frame(width: 190, height: 190)
+                .scaleEffect(x: -1, y: 1)
+                .opacity(flipped ? 1 : 0)
+            }
+            .saturation(badge.unlocked ? 1 : 0).opacity(badge.unlocked ? 1 : 0.45)
+            .rotation3DEffect(.degrees(angle), axis: (x: 0, y: 1, z: 0), perspective: 0.5)
+            .gesture(DragGesture()
+                .onChanged { v in angle = dragStart + Double(v.translation.width) * 0.6 }
+                .onEnded { _ in
+                    withAnimation(.spring()) { angle = (angle / 180).rounded() * 180 }
+                    dragStart = angle
+                })
+            .onTapGesture {
+                withAnimation(.spring()) { angle += 180 }
+                dragStart = angle
+            }
+            Text("拖动旋转 · 点按翻转").font(.caption).foregroundStyle(Theme.sub)
+            Card {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("徽章详情").font(.headline).foregroundStyle(Theme.text)
+                    Text(detail).font(.subheadline).foregroundStyle(Theme.sub)
+                    Divider().overlay(Theme.cardStroke)
+                    HStack {
+                        Text(badge.unlocked ? "已解锁" : "未解锁").foregroundStyle(Theme.text)
+                        Spacer()
+                        Text(badge.unlocked ? unlockDate : badge.progress).foregroundStyle(Theme.sub)
+                    }.font(.subheadline)
+                }
+            }
+            Spacer()
+        }
+        .padding(20)
+        .background(Theme.sky)
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+enum SummaryKind { case week, month, total }
+
+struct SummaryDetailView: View {
+    let kind: SummaryKind
+    @Environment(IQOSManager.self) private var m
+    @State private var store = AppStore.shared
+    @State private var selectedDay: String?
+    var title: String { kind == .week ? "本周汇总" : kind == .month ? "本月汇总" : "累计汇总" }
+    func count(on date: Date) -> Int {
+        let df = DateFormatter(); df.dateFormat = "yyyy-MM-dd"
+        return store.dayCounts()[df.string(from: date)] ?? 0
+    }
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 18) {
+                if kind == .week { weekView }
+                else if kind == .month { monthView }
+                else { totalView }
+            }.padding(18)
+        }
+        .background(Theme.sky)
+        .navigationTitle(title)
+        .navigationBarTitleDisplayMode(.inline)
+    }
+    var weekView: some View {
+        let days = (0..<7).reversed().map { Calendar.current.date(byAdding: .day, value: -$0, to: Date())! }
+        let counts = days.map { count(on: $0) }
+        let maxC = max(counts.max() ?? 1, 1)
+        return VStack(spacing: 18) {
+            Card {
+                VStack(alignment: .leading, spacing: 14) {
+                    Text("近7天").font(.headline).foregroundStyle(Theme.text)
+                    HStack(alignment: .bottom, spacing: 10) {
+                        ForEach(Array(zip(days, counts)), id: \.0) { day, c in
+                            VStack(spacing: 6) {
+                                Text("\(c)").font(.caption).foregroundStyle(Theme.sub)
+                                RoundedRectangle(cornerRadius: 5)
+                                    .fill(c > store.goal ? Color.red.opacity(0.75) : Color.green.opacity(0.75))
+                                    .frame(height: max(6, CGFloat(c) / CGFloat(maxC) * 130))
+                                Text(day, format: .dateTime.weekday(.narrow)).font(.caption2).foregroundStyle(Theme.sub)
+                            }.frame(maxWidth: .infinity)
+                        }
+                    }.frame(height: 175, alignment: .bottom)
+                }
+            }
+            Card {
+                VStack(spacing: 0) {
+                    row("本周总根数", "\(counts.reduce(0,+))根")
+                    Divider().overlay(Theme.cardStroke)
+                    row("日均", String(format: "%.1f根", Double(counts.reduce(0,+)) / 7))
+                    Divider().overlay(Theme.cardStroke)
+                    row("本周花费", "¥\(Int(Double(counts.reduce(0,+)) * store.pricePerStick))")
+                    Divider().overlay(Theme.cardStroke)
+                    row("达标天数", "\(counts.filter { $0 <= store.goal }.count)/7天")
+                }
+            }
+        }
+    }
+    var monthView: some View {
+        let cal = Calendar.current
+        let now = Date()
+        let range = cal.range(of: .day, in: .month, for: now)!
+        let first = cal.date(from: cal.dateComponents([.year, .month], from: now))!
+        let lead = (cal.component(.weekday, from: first) + 5) % 7
+        return VStack(spacing: 18) {
+            Card {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text(now, format: .dateTime.year().month()).font(.headline).foregroundStyle(Theme.text)
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 7), spacing: 6) {
+                        ForEach(["一","二","三","四","五","六","日"], id: \.self) {
+                            Text($0).font(.caption2).foregroundStyle(Theme.sub)
+                        }
+                        ForEach(0..<lead, id: \.self) { _ in Color.clear.frame(height: 42) }
+                        ForEach(Array(range), id: \.self) { d in
+                            let date = cal.date(byAdding: .day, value: d - 1, to: first)!
+                            let c = count(on: date)
+                            Button {
+                                let df = DateFormatter(); df.dateFormat = "yyyy-MM-dd"
+                                selectedDay = df.string(from: date)
+                            } label: {
+                                VStack(spacing: 1) {
+                                    Text("\(d)").font(.caption).fontWeight(.semibold)
+                                    Text(c > 0 ? "\(c)根" : "·").font(.system(size: 9))
+                                }
+                                .frame(height: 42).frame(maxWidth: .infinity)
+                                .background(RoundedRectangle(cornerRadius: 9)
+                                    .fill(c == 0 ? Color.gray.opacity(0.08) :
+                                          c > store.goal ? Color.red.opacity(0.28) : Color.green.opacity(0.12 + Double(min(c, store.goal)) / Double(max(store.goal,1)) * 0.3)))
+                                .foregroundStyle(Theme.text)
+                            }.buttonStyle(.plain)
+                        }
+                    }
+                    if let selectedDay {
+                        let c = store.dayCounts()[selectedDay] ?? 0
+                        Text("\(selectedDay)：\(c)根 · 花费 ¥\(String(format: "%.1f", Double(c) * store.pricePerStick))\(c <= store.goal ? " · 达标" : " · 超标")")
+                            .font(.subheadline).foregroundStyle(Theme.text)
+                    }
+                }
+            }
+            Card {
+                VStack(spacing: 0) {
+                    row("本月总根数", "\(store.monthCount())根")
+                    Divider().overlay(Theme.cardStroke)
+                    row("本月花费", "¥\(Int(Double(store.monthCount()) * store.pricePerStick))")
+                    Divider().overlay(Theme.cardStroke)
+                    row("月预算", "¥\(Int(store.savingsAmount))")
+                }
+            }
+        }
+    }
+    var totalView: some View {
+        let counts = store.dayCounts()
+        let recorded = counts.values.reduce(0, +)
+        return Card {
+            VStack(spacing: 0) {
+                row("设备累计", "\(m.puffCount ?? 0)根")
+                Divider().overlay(Theme.cardStroke)
+                row("记录天数", "\(counts.count)天")
+                Divider().overlay(Theme.cardStroke)
+                row("记录总根数", "\(recorded)根")
+                Divider().overlay(Theme.cardStroke)
+                row("日均", counts.isEmpty ? "--" : String(format: "%.1f根", Double(recorded) / Double(counts.count)))
+                Divider().overlay(Theme.cardStroke)
+                row("单日最高", "\(counts.values.max() ?? 0)根")
+                Divider().overlay(Theme.cardStroke)
+                row("单日最低", "\(counts.values.min() ?? 0)根")
+                Divider().overlay(Theme.cardStroke)
+                row("记录总花费", "¥\(Int(Double(recorded) * store.pricePerStick))")
+            }
+        }
+    }
+    func row(_ t: String, _ v: String) -> some View {
+        HStack { Text(t).foregroundStyle(Theme.text); Spacer(); Text(v).foregroundStyle(Theme.sub) }
+            .padding(.vertical, 10)
     }
 }
