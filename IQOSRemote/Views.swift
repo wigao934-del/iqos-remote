@@ -1,4 +1,4 @@
-//  Views.swift — Ka redesign: charcoal + champagne gold
+//  Views.swift — Ka redesign v2: Apple Weather glass
 
 import SwiftUI
 
@@ -16,13 +16,18 @@ struct IQOSRemoteApp: App {
 // MARK: - Theme
 
 enum Theme {
-    static let bg = Color(red: 0.043, green: 0.043, blue: 0.047)          // #0B0B0C
-    static let card = Color(red: 0.090, green: 0.090, blue: 0.102)        // #17171A
-    static let cardStroke = Color.white.opacity(0.07)
-    static let gold = Color(red: 0.788, green: 0.635, blue: 0.369)        // champagne
-    static let goldLight = Color(red: 0.910, green: 0.784, blue: 0.541)
-    static let text = Color(red: 0.965, green: 0.953, blue: 0.929)
-    static let sub = Color.white.opacity(0.45)
+    static let bg = Color(red: 0.055, green: 0.075, blue: 0.180)
+    static let sky = LinearGradient(
+        colors: [Color(red: 0.10, green: 0.13, blue: 0.32),
+                 Color(red: 0.16, green: 0.22, blue: 0.45),
+                 Color(red: 0.23, green: 0.32, blue: 0.55)],
+        startPoint: .top, endPoint: .bottom)
+    static let card = Color.white.opacity(0.13)
+    static let cardStroke = Color.white.opacity(0.18)
+    static let gold = Color(red: 0.45, green: 0.85, blue: 0.95)
+    static let goldLight = Color(red: 0.75, green: 0.95, blue: 1.0)
+    static let text = Color.white
+    static let sub = Color.white.opacity(0.65)
     static let green = Color(red: 0.298, green: 0.812, blue: 0.494)
 }
 
@@ -68,7 +73,7 @@ struct BatteryRing: View {
                     .animation(.easeOut(duration: 0.8), value: percent)
                 VStack(spacing: 0) {
                     Text(percent.map { "\($0)" } ?? "--")
-                        .font(.system(size: 38, weight: .bold, design: .rounded))
+                        .font(.system(size: 44, weight: .thin, design: .default))
                         .foregroundStyle(Theme.text)
                     Text("%").font(.caption.weight(.semibold)).foregroundStyle(Theme.sub)
                 }
@@ -119,7 +124,7 @@ struct DeviceView: View {
                 .padding(.horizontal, 18)
                 .padding(.bottom, 28)
             }
-            .background(Theme.bg)
+            .background(Theme.sky)
             .navigationBarHidden(true)
             .refreshable { if m.state == .ready { await m.refreshAll() } }
         }
@@ -463,7 +468,7 @@ struct SettingsView: View {
                 .padding(.horizontal, 18)
                 .padding(.bottom, 28)
             }
-            .background(Theme.bg)
+            .background(Theme.sky)
             .navigationBarHidden(true)
         }
     }
@@ -544,12 +549,12 @@ struct DebugView: View {
                             .font(.system(.caption, design: .monospaced))
                             .foregroundStyle(color(l.kind))
                             .listRowInsets(EdgeInsets(top: 2, leading: 12, bottom: 2, trailing: 12))
-                            .listRowBackground(Theme.bg)
+                            .listRowBackground(Color.clear)
                             .id(l.id)
                     }
                     .listStyle(.plain)
                     .scrollContentBackground(.hidden)
-                    .background(Theme.bg)
+                    .background(Theme.sky)
                     .onChange(of: m.log.count) {
                         if let last = m.log.last { proxy.scrollTo(last.id, anchor: .bottom) }
                     }
@@ -567,11 +572,11 @@ struct DebugView: View {
                         .disabled(m.state != .ready || hex.isEmpty)
                 }
                 .padding()
-                .background(Theme.bg)
+                .background(Theme.sky)
             }
             .navigationTitle("调试")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbarBackground(Theme.bg, for: .navigationBar)
+            .toolbarBackground(.hidden, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Toggle("全部设备", isOn: $mb.showAllDevices).toggleStyle(.button).font(.footnote)
