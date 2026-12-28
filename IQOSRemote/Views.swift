@@ -1,4 +1,4 @@
-//  Views.swift
+//  Views.swift — Ka redesign: charcoal + champagne gold
 
 import SwiftUI
 
@@ -8,9 +8,78 @@ struct IQOSRemoteApp: App {
     var body: some Scene {
         WindowGroup {
             RootView().environment(manager)
+                .preferredColorScheme(.dark)
         }
     }
 }
+
+// MARK: - Theme
+
+enum Theme {
+    static let bg = Color(red: 0.043, green: 0.043, blue: 0.047)          // #0B0B0C
+    static let card = Color(red: 0.090, green: 0.090, blue: 0.102)        // #17171A
+    static let cardStroke = Color.white.opacity(0.07)
+    static let gold = Color(red: 0.788, green: 0.635, blue: 0.369)        // champagne
+    static let goldLight = Color(red: 0.910, green: 0.784, blue: 0.541)
+    static let text = Color(red: 0.965, green: 0.953, blue: 0.929)
+    static let sub = Color.white.opacity(0.45)
+    static let green = Color(red: 0.298, green: 0.812, blue: 0.494)
+}
+
+struct Card<Content: View>: View {
+    @ViewBuilder var content: Content
+    var body: some View {
+        content
+            .padding(18)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Theme.card, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).stroke(Theme.cardStroke, lineWidth: 1))
+    }
+}
+
+struct SectionTitle: View {
+    let text: String
+    var body: some View {
+        Text(text)
+            .font(.footnote.weight(.semibold))
+            .tracking(1.2)
+            .foregroundStyle(Theme.sub)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.leading, 4)
+    }
+}
+
+struct BatteryRing: View {
+    let percent: Int?
+    let label: String
+    var size: CGFloat = 132
+
+    var body: some View {
+        VStack(spacing: 10) {
+            ZStack {
+                Circle().stroke(Color.white.opacity(0.08), lineWidth: 10)
+                Circle()
+                    .trim(from: 0, to: CGFloat(percent ?? 0) / 100)
+                    .stroke(
+                        AngularGradient(colors: [Theme.gold, Theme.goldLight, Theme.gold],
+                                        center: .center),
+                        style: StrokeStyle(lineWidth: 10, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+                    .animation(.easeOut(duration: 0.8), value: percent)
+                VStack(spacing: 0) {
+                    Text(percent.map { "\($0)" } ?? "--")
+                        .font(.system(size: 38, weight: .bold, design: .rounded))
+                        .foregroundStyle(Theme.text)
+                    Text("%").font(.caption.weight(.semibold)).foregroundStyle(Theme.sub)
+                }
+            }
+            .frame(width: size, height: size)
+            Text(label).font(.subheadline.weight(.medium)).foregroundStyle(Theme.sub)
+        }
+    }
+}
+
+// MARK: - Root
 
 struct RootView: View {
     @Environment(IQOSManager.self) private var m
@@ -20,7 +89,7 @@ struct RootView: View {
             SettingsView().tabItem { Label("控制", systemImage: "slider.horizontal.3") }
             DebugView().tabItem { Label("调试", systemImage: "terminal") }
         }
-        .tint(.teal)
+        .tint(Theme.gold)
     }
 }
 
@@ -31,88 +100,55 @@ struct DeviceView: View {
 
     var body: some View {
         NavigationStack {
-            List {
-                Section { StatusHeader() }
-
-                if m.state == .ready {
-                    Section("电量与统计") {
-                        StatRow(icon: "battery.75percent", title: "充电盒电量", value: m.chargerBattery.map { "\($0)%" })
-                        if m.model.hasHolder {
-                            StatRow(icon: "battery.100percent", title: "烟杆电量", value: m.holderBattery.map { "\($0)%" })
+            ScrollView {
+                VStack(spacing: 22) {
+                    header
+                    if m.state == .ready {
+                        batteryCard
+                        statsRow
+                        quickActions
+                        deviceInfo
+                        countersCard
+                    } else {
+                        connectCard
+                        if m.state == .scanning || !m.found.isEmpty {
+                            foundCard
                         }
-                        StatRow(icon: "bolt", title: "充电盒电压", value: m.chargerVoltage.map { String(format: "%.3f V", $0) })
-                        StatRow(icon: "number", title: "累计根数", value: m.puffCount.map { "\($0) 根" })
-                    }
-
-                    Section {
-                        ForEach(Array(m.counters.enumerated()), id: \.offset) { _, c in
-                            StatRow(icon: "tag", title: String(format: "计数器 0x%02X", c.tag), value: "\(c.value)")
-                        }
-                    } header: { Text("原始计数器（实验）") }
-                      footer: { Text("0x8E = 累计根数（每加热一根 +1，含未抽完的）。其余含义未确认。下拉刷新可重新读取") }
-
-                    Section("快捷操作") {
-                        Button {
-                            m.vibrating ? m.stopFind() : m.findDevice()
-                        } label: {
-                            Label(m.vibrating ? "停止震动" : "震动寻机 (10 秒)",
-                                  systemImage: m.vibrating ? "stop.circle.fill" : "iphone.radiowaves.left.and.right")
-                        }
-                        HStack {
-                            Button { m.setLocked(true) } label: { Label("上锁", systemImage: "lock.fill") }
-                                .buttonStyle(.bordered)
-                            Button { m.setLocked(false) } label: { Label("解锁", systemImage: "lock.open.fill") }
-                                .buttonStyle(.bordered)
-                            Spacer()
-                            Text(m.locked.map { $0 ? "已上锁" : "已解锁" } ?? "")
-                                .foregroundStyle(.secondary).font(.footnote)
-                        }
-                    }
-
-                    Section("设备信息") {
-                        InfoRow("型号", m.model.rawValue)
-                        InfoRow("Model No.", m.modelNumber)
-                        InfoRow("序列号", m.serialNumber)
-                        InfoRow("烟杆固件", m.stickFirmware)
-                        InfoRow("烟杆产品号", m.stickProduct)
-                        if m.model.hasHolder {
-                            InfoRow("充电盒固件", m.holderFirmware)
-                            InfoRow("充电盒产品号", m.holderProduct)
-                        }
-                        InfoRow("软件版本", m.softwareRevision)
                     }
                 }
+                .padding(.horizontal, 18)
+                .padding(.bottom, 28)
+            }
+            .background(Theme.bg)
+            .navigationBarHidden(true)
+            .refreshable { if m.state == .ready { await m.refreshAll() } }
+        }
+    }
 
-                if m.state == .scanning || !m.found.isEmpty, m.state != .ready {
-                    Section("附近设备") {
-                        if m.found.isEmpty {
-                            HStack { ProgressView(); Text("搜索中… 请开盖唤醒 IQOS").foregroundStyle(.secondary) }
-                        }
-                        ForEach(m.found) { d in
-                            Button { m.connect(d.peripheral) } label: {
-                                HStack {
-                                    Text(d.name)
-                                    Spacer()
-                                    Text("\(d.rssi) dBm").font(.caption).foregroundStyle(.secondary)
-                                }
-                            }
-                        }
-                    }
+    var header: some View {
+        HStack(alignment: .center) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text("IQOS").font(.system(size: 30, weight: .bold, design: .rounded))
+                    .foregroundStyle(Theme.text)
+                HStack(spacing: 6) {
+                    Circle().fill(statusColor).frame(width: 8, height: 8)
+                    Text(statusText).font(.subheadline).foregroundStyle(Theme.sub)
                 }
             }
-            .navigationTitle("IQOS Remote")
-            .refreshable { if m.state == .ready { await m.refreshAll() } }
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    if m.busy { ProgressView() }
+            Spacer()
+            if m.busy { ProgressView().tint(Theme.gold) }
+            if m.state == .ready {
+                Button { Task { await m.refreshAll() } } label: {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.body.weight(.semibold)).foregroundStyle(Theme.gold)
+                        .frame(width: 42, height: 42)
+                        .background(Theme.card, in: Circle())
+                        .overlay(Circle().stroke(Theme.cardStroke, lineWidth: 1))
                 }
             }
         }
+        .padding(.top, 12)
     }
-}
-
-struct StatusHeader: View {
-    @Environment(IQOSManager.self) private var m
 
     var statusText: String {
         switch m.state {
@@ -121,61 +157,198 @@ struct StatusHeader: View {
         case .scanning: "正在搜索…"
         case .connecting: "正在连接 \(m.deviceName ?? "")…"
         case .discovering: "正在读取服务…"
-        case .ready: "已连接"
+        case .ready: "\(m.model.rawValue) · 已连接"
         }
     }
 
-    var color: Color {
+    var statusColor: Color {
         switch m.state {
-        case .ready: .green
-        case .connecting, .discovering, .scanning: .orange
+        case .ready: Theme.green
+        case .connecting, .discovering, .scanning: Theme.gold
         default: .gray
         }
     }
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 10) {
-                Circle().fill(color).frame(width: 10, height: 10)
-                VStack(alignment: .leading) {
-                    Text(m.deviceName ?? "IQOS").font(.headline)
-                    Text(statusText).font(.subheadline).foregroundStyle(.secondary)
-                }
+    var batteryCard: some View {
+        Card {
+            HStack(alignment: .top) {
                 Spacer()
-                if let b = m.chargerBattery, m.state == .ready {
-                    Text("\(b)%").font(.title2.monospacedDigit().bold())
+                BatteryRing(percent: m.chargerBattery, label: "充电盒")
+                Spacer()
+                if m.model.hasHolder {
+                    BatteryRing(percent: m.holderBattery, label: "烟杆")
+                    Spacer()
                 }
             }
-            HStack {
-                switch m.state {
-                case .ready, .connecting, .discovering:
-                    Button("断开", role: .destructive) { m.disconnect() }.buttonStyle(.bordered)
-                    if m.state == .ready {
-                        Button("刷新") { Task { await m.refreshAll() } }.buttonStyle(.bordered)
-                    }
-                case .scanning:
-                    Button("停止搜索") { m.stopScan() }.buttonStyle(.bordered)
-                default:
-                    Button("搜索 IQOS") { m.startScan() }.buttonStyle(.borderedProminent)
-                        .disabled(m.state == .bluetoothOff)
+            .padding(.vertical, 6)
+        }
+    }
+
+    var statsRow: some View {
+        HStack(spacing: 14) {
+            Card {
+                VStack(alignment: .leading, spacing: 6) {
+                    Image(systemName: "flame.fill").foregroundStyle(Theme.gold)
+                    Text(m.puffCount.map { "\($0)" } ?? "--")
+                        .font(.system(size: 28, weight: .bold, design: .rounded))
+                        .foregroundStyle(Theme.text)
+                    Text("累计根数").font(.footnote).foregroundStyle(Theme.sub)
                 }
-                Spacer()
-                if m.savedID != nil, m.state != .ready {
-                    Button("忘记设备") { m.forget() }.font(.footnote)
+            }
+            Card {
+                VStack(alignment: .leading, spacing: 6) {
+                    Image(systemName: "bolt.fill").foregroundStyle(Theme.gold)
+                    Text(m.chargerVoltage.map { String(format: "%.2f", $0) } ?? "--")
+                        .font(.system(size: 28, weight: .bold, design: .rounded))
+                        .foregroundStyle(Theme.text)
+                    Text("充电盒电压 V").font(.footnote).foregroundStyle(Theme.sub)
                 }
             }
         }
-        .padding(.vertical, 4)
     }
-}
 
-struct StatRow: View {
-    let icon: String, title: String, value: String?
-    var body: some View {
-        HStack {
-            Label(title, systemImage: icon)
-            Spacer()
-            Text(value ?? "--").monospacedDigit().foregroundStyle(.secondary)
+    var quickActions: some View {
+        VStack(spacing: 12) {
+            SectionTitle(text: "快捷操作")
+            Card {
+                VStack(spacing: 14) {
+                    Button {
+                        m.vibrating ? m.stopFind() : m.findDevice()
+                    } label: {
+                        HStack {
+                            Image(systemName: m.vibrating ? "stop.circle.fill" : "iphone.radiowaves.left.and.right")
+                            Text(m.vibrating ? "停止震动" : "震动寻机")
+                                .fontWeight(.semibold)
+                            Spacer()
+                            Text("10 秒").font(.footnote).foregroundStyle(Theme.sub)
+                        }
+                        .foregroundStyle(.black)
+                        .padding(.vertical, 14).padding(.horizontal, 16)
+                        .background(Theme.gold, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    }
+                    HStack(spacing: 12) {
+                        Button { m.setLocked(true) } label: {
+                            Label("上锁", systemImage: "lock.fill").frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.bordered).tint(Theme.gold)
+                        Button { m.setLocked(false) } label: {
+                            Label("解锁", systemImage: "lock.open.fill").frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.bordered).tint(Theme.gold)
+                    }
+                    if let locked = m.locked {
+                        Text(locked ? "当前已上锁" : "当前已解锁")
+                            .font(.footnote).foregroundStyle(Theme.sub)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+            }
+        }
+    }
+
+    var deviceInfo: some View {
+        VStack(spacing: 12) {
+            SectionTitle(text: "设备信息")
+            Card {
+                VStack(spacing: 0) {
+                    InfoRow("型号", m.model.rawValue)
+                    Divider().overlay(Theme.cardStroke)
+                    InfoRow("Model No.", m.modelNumber)
+                    Divider().overlay(Theme.cardStroke)
+                    InfoRow("序列号", m.serialNumber)
+                    Divider().overlay(Theme.cardStroke)
+                    InfoRow("烟杆固件", m.stickFirmware)
+                    if m.model.hasHolder {
+                        Divider().overlay(Theme.cardStroke)
+                        InfoRow("充电盒固件", m.holderFirmware)
+                    }
+                    Divider().overlay(Theme.cardStroke)
+                    InfoRow("软件版本", m.softwareRevision)
+                }
+            }
+            Button("断开连接", role: .destructive) { m.disconnect() }
+                .font(.subheadline.weight(.medium))
+                .padding(.top, 2)
+        }
+    }
+
+    var countersCard: some View {
+        VStack(spacing: 12) {
+            SectionTitle(text: "原始计数器（实验）")
+            Card {
+                VStack(spacing: 0) {
+                    ForEach(Array(m.counters.enumerated()), id: \.offset) { i, c in
+                        if i > 0 { Divider().overlay(Theme.cardStroke) }
+                        InfoRow(String(format: "计数器 0x%02X", c.tag), "\(c.value)")
+                    }
+                }
+            }
+            Text("0x8E = 累计根数（每加热一根 +1，含未抽完的）。其余含义未确认。下拉刷新可重新读取")
+                .font(.caption).foregroundStyle(Theme.sub)
+                .frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 4)
+        }
+    }
+
+    var connectCard: some View {
+        Card {
+            VStack(spacing: 16) {
+                Image(systemName: "dot.radiowaves.left.and.right")
+                    .font(.system(size: 44)).foregroundStyle(Theme.gold)
+                    .padding(.top, 8)
+                Text("开盖唤醒 IQOS，贴近手机后搜索")
+                    .font(.subheadline).foregroundStyle(Theme.sub)
+                switch m.state {
+                case .scanning:
+                    Button("停止搜索") { m.stopScan() }
+                        .buttonStyle(.bordered).tint(Theme.gold)
+                case .connecting, .discovering:
+                    ProgressView().tint(Theme.gold)
+                default:
+                    Button {
+                        m.startScan()
+                    } label: {
+                        Text("搜索 IQOS").fontWeight(.semibold)
+                            .frame(maxWidth: .infinity).padding(.vertical, 6)
+                    }
+                    .buttonStyle(.borderedProminent).tint(Theme.gold)
+                    .foregroundStyle(.black)
+                    .disabled(m.state == .bluetoothOff)
+                }
+                if m.savedID != nil, m.state != .ready {
+                    Button("忘记设备") { m.forget() }.font(.footnote).foregroundStyle(Theme.sub)
+                }
+            }
+            .frame(maxWidth: .infinity)
+        }
+    }
+
+    var foundCard: some View {
+        VStack(spacing: 12) {
+            SectionTitle(text: "附近设备")
+            Card {
+                if m.found.isEmpty {
+                    HStack(spacing: 10) {
+                        ProgressView().tint(Theme.gold)
+                        Text("搜索中… 请开盖唤醒 IQOS").foregroundStyle(Theme.sub)
+                    }
+                } else {
+                    VStack(spacing: 0) {
+                        ForEach(Array(m.found.enumerated()), id: \.element.id) { i, d in
+                            if i > 0 { Divider().overlay(Theme.cardStroke) }
+                            Button { m.connect(d.peripheral) } label: {
+                                HStack {
+                                    Text(d.name).foregroundStyle(Theme.text)
+                                    Spacer()
+                                    Text("\(d.rssi) dBm").font(.caption).foregroundStyle(Theme.sub)
+                                    Image(systemName: "chevron.right")
+                                        .font(.caption.weight(.semibold)).foregroundStyle(Theme.sub)
+                                }
+                                .padding(.vertical, 10)
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -185,10 +358,13 @@ struct InfoRow: View {
     init(_ t: String, _ v: String?) { title = t; value = v }
     var body: some View {
         HStack {
-            Text(title)
+            Text(title).foregroundStyle(Theme.text)
             Spacer()
-            Text(value?.isEmpty == false ? value! : "--").foregroundStyle(.secondary).textSelection(.enabled)
+            Text(value?.isEmpty == false ? value! : "--")
+                .foregroundStyle(Theme.sub).textSelection(.enabled)
+                .monospacedDigit()
         }
+        .padding(.vertical, 10)
     }
 }
 
@@ -204,50 +380,103 @@ struct SettingsView: View {
     var body: some View {
         @Bindable var mb = m
         NavigationStack {
-            Form {
-                if m.state != .ready {
-                    Section { Text("请先在「设备」页连接 IQOS").foregroundStyle(.secondary) }
-                } else {
-                    Section {
-                        Picker("LED 亮度", selection: binding({ m.brightnessHigh }) { m.setBrightness(high: $0) }) {
-                            Text("高亮").tag(true)
-                            Text("柔光").tag(false)
-                        }
-                        .pickerStyle(.segmented)
-                    } header: { Text("LED 亮度") }
+            ScrollView {
+                VStack(spacing: 22) {
+                    HStack {
+                        Text("控制").font(.system(size: 30, weight: .bold, design: .rounded))
+                            .foregroundStyle(Theme.text)
+                        Spacer()
+                    }
+                    .padding(.top, 12)
 
-                    if m.model.supportsFlex {
-                        Section {
-                            Picker("FlexBattery", selection: binding({ m.flexBatteryEco }) { m.setFlexBattery(eco: $0) }) {
-                                Text("性能").tag(false)
-                                Text("ECO").tag(true)
+                    if m.state != .ready {
+                        Card {
+                            Text("请先在「设备」页连接 IQOS").foregroundStyle(Theme.sub)
+                        }
+                    } else {
+                        VStack(spacing: 12) {
+                            SectionTitle(text: "LED 亮度")
+                            Card {
+                                Picker("LED 亮度", selection: binding({ m.brightnessHigh }) { m.setBrightness(high: $0) }) {
+                                    Text("高亮").tag(true)
+                                    Text("柔光").tag(false)
+                                }
+                                .pickerStyle(.segmented)
                             }
-                            .pickerStyle(.segmented)
-                            Toggle("Pause Mode 暂停模式", isOn: binding({ m.pauseMode }) { m.setPauseMode($0) })
-                            Toggle("FlexPuff 智能延长口数", isOn: binding({ m.flexPuff }) { m.setFlexPuff($0) })
-                        } header: { Text("FlexBattery / FlexPuff") }
-                          footer: { Text("性能模式可连续使用；ECO 延长电池寿命") }
+                        }
+
+                        if m.model.supportsFlex {
+                            VStack(spacing: 12) {
+                                SectionTitle(text: "FLEXBATTERY / FLEXPUFF")
+                                Card {
+                                    VStack(spacing: 16) {
+                                        Picker("FlexBattery", selection: binding({ m.flexBatteryEco }) { m.setFlexBattery(eco: $0) }) {
+                                            Text("性能").tag(false)
+                                            Text("ECO").tag(true)
+                                        }
+                                        .pickerStyle(.segmented)
+                                        ToggleRow(title: "Pause Mode 暂停模式",
+                                                  isOn: binding({ m.pauseMode }) { m.setPauseMode($0) })
+                                        Divider().overlay(Theme.cardStroke)
+                                        ToggleRow(title: "FlexPuff 智能延长口数",
+                                                  isOn: binding({ m.flexPuff }) { m.setFlexPuff($0) })
+                                    }
+                                }
+                                Text("性能模式可连续使用；ECO 延长电池寿命")
+                                    .font(.caption).foregroundStyle(Theme.sub)
+                                    .frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 4)
+                            }
+                        }
+
+                        VStack(spacing: 12) {
+                            SectionTitle(text: "功能")
+                            Card {
+                                VStack(spacing: 16) {
+                                    if m.model.supportsAutoStart {
+                                        ToggleRow(title: "AutoStart 插入自动加热",
+                                                  isOn: binding({ m.autoStart }) { m.setAutoStart($0) })
+                                    }
+                                    if m.model.supportsAutoStart && m.model.supportsSmartGesture {
+                                        Divider().overlay(Theme.cardStroke)
+                                    }
+                                    if m.model.supportsSmartGesture {
+                                        ToggleRow(title: "SmartGesture 抬手唤醒",
+                                                  isOn: binding({ m.smartGesture }) { m.setSmartGesture($0) })
+                                    }
+                                }
+                            }
+                            Text("SmartGesture 无法从设备读回，开关显示的是本 App 上次写入的值")
+                                .font(.caption).foregroundStyle(Theme.sub)
+                                .frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 4)
+                        }
+
+                        VibrationSection()
                     }
 
-                    Section {
-                        if m.model.supportsAutoStart {
-                            Toggle("AutoStart 插入自动加热", isOn: binding({ m.autoStart }) { m.setAutoStart($0) })
+                    VStack(spacing: 12) {
+                        SectionTitle(text: "连接")
+                        Card {
+                            ToggleRow(title: "自动连接 / 断线重连", isOn: $mb.autoReconnect)
                         }
-                        if m.model.supportsSmartGesture {
-                            Toggle("SmartGesture 抬手唤醒", isOn: binding({ m.smartGesture }) { m.setSmartGesture($0) })
-                        }
-                    } header: { Text("功能") }
-                      footer: { Text("SmartGesture 无法从设备读回，开关显示的是本 App 上次写入的值") }
-
-                    VibrationSection()
+                    }
                 }
-
-                Section("连接") {
-                    Toggle("自动连接 / 断线重连", isOn: $mb.autoReconnect)
-                }
+                .padding(.horizontal, 18)
+                .padding(.bottom, 28)
             }
-            .navigationTitle("控制")
+            .background(Theme.bg)
+            .navigationBarHidden(true)
         }
+    }
+}
+
+struct ToggleRow: View {
+    let title: String
+    @Binding var isOn: Bool
+    var body: some View {
+        Toggle(isOn: $isOn) {
+            Text(title).foregroundStyle(Theme.text)
+        }
+        .tint(Theme.gold)
     }
 }
 
@@ -255,7 +484,7 @@ struct VibrationSection: View {
     @Environment(IQOSManager.self) private var m
 
     private func toggle(_ title: String, _ kp: WritableKeyPath<VibrationSettings, Bool>) -> some View {
-        Toggle(title, isOn: Binding(
+        ToggleRow(title: title, isOn: Binding(
             get: { m.vibration?[keyPath: kp] ?? false },
             set: { new in
                 var v = m.vibration ?? VibrationSettings()
@@ -265,25 +494,37 @@ struct VibrationSection: View {
     }
 
     var body: some View {
-        Section {
-            if m.vibration == nil {
-                Text("未读取到震动设置").foregroundStyle(.secondary)
+        VStack(spacing: 12) {
+            SectionTitle(text: "震动提醒")
+            Card {
+                VStack(spacing: 16) {
+                    if m.vibration == nil {
+                        Text("未读取到震动设置").foregroundStyle(Theme.sub)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    toggle("加热开始", \.heatingStart)
+                    Divider().overlay(Theme.cardStroke)
+                    toggle("可以开始使用", \.startingToUse)
+                    Divider().overlay(Theme.cardStroke)
+                    toggle("即将结束", \.puffEnd)
+                    Divider().overlay(Theme.cardStroke)
+                    toggle("手动结束", \.manuallyTerminated)
+                    if m.model.supportsChargeStartVibration {
+                        Divider().overlay(Theme.cardStroke)
+                        ToggleRow(title: "开始充电", isOn: Binding(
+                            get: { m.vibration?.chargeStart ?? false },
+                            set: { new in
+                                var v = m.vibration ?? VibrationSettings()
+                                v.chargeStart = new
+                                m.setVibration(v)
+                            }))
+                    }
+                }
             }
-            toggle("加热开始", \.heatingStart)
-            toggle("可以开始使用", \.startingToUse)
-            toggle("即将结束", \.puffEnd)
-            toggle("手动结束", \.manuallyTerminated)
-            if m.model.supportsChargeStartVibration {
-                Toggle("开始充电", isOn: Binding(
-                    get: { m.vibration?.chargeStart ?? false },
-                    set: { new in
-                        var v = m.vibration ?? VibrationSettings()
-                        v.chargeStart = new
-                        m.setVibration(v)
-                    }))
-            }
-        } header: { Text("震动提醒") }
-          footer: { Text("写入后自动回读确认") }
+            Text("写入后自动回读确认")
+                .font(.caption).foregroundStyle(Theme.sub)
+                .frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 4)
+        }
     }
 }
 
@@ -303,27 +544,34 @@ struct DebugView: View {
                             .font(.system(.caption, design: .monospaced))
                             .foregroundStyle(color(l.kind))
                             .listRowInsets(EdgeInsets(top: 2, leading: 12, bottom: 2, trailing: 12))
+                            .listRowBackground(Theme.bg)
                             .id(l.id)
                     }
                     .listStyle(.plain)
+                    .scrollContentBackground(.hidden)
+                    .background(Theme.bg)
                     .onChange(of: m.log.count) {
                         if let last = m.log.last { proxy.scrollTo(last.id, anchor: .bottom) }
                     }
                 }
-                Divider()
+                Divider().overlay(Theme.cardStroke)
                 HStack {
                     TextField("十六进制，如 00 C0 02 23 C3", text: $hex)
                         .font(.system(.body, design: .monospaced))
                         .textInputAutocapitalization(.characters)
                         .autocorrectionDisabled()
+                        .foregroundStyle(Theme.text)
                     Button("发送") { m.sendRaw(hex) }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(.borderedProminent).tint(Theme.gold)
+                        .foregroundStyle(.black)
                         .disabled(m.state != .ready || hex.isEmpty)
                 }
                 .padding()
+                .background(Theme.bg)
             }
             .navigationTitle("调试")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(Theme.bg, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Toggle("全部设备", isOn: $mb.showAllDevices).toggleStyle(.button).font(.footnote)
@@ -338,9 +586,9 @@ struct DebugView: View {
 
     func color(_ k: LogLine.Kind) -> Color {
         switch k {
-        case .tx: .blue
-        case .rx: .green
-        case .info: .secondary
+        case .tx: Theme.goldLight
+        case .rx: Theme.green
+        case .info: Theme.sub
         case .error: .red
         }
     }
