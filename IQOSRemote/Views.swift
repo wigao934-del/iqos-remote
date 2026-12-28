@@ -835,6 +835,17 @@ final class AppStore {
         return dayCounts().filter { $0.key.hasPrefix(prefix) }.values.reduce(0, +)
     }
 
+    func flavorSummary(days: Int?) -> [(String, Int)] {
+        let fl = UserDefaults.standard.dictionary(forKey: "flavorLog") as? [String: [String: Int]] ?? [:]
+        let df = DateFormatter(); df.dateFormat = "yyyy-MM-dd"
+        var total: [String: Int] = [:]
+        for (day, counts) in fl {
+            if let days, let date = df.date(from: day),
+               date < Calendar.current.date(byAdding: .day, value: -(days - 1), to: Calendar.current.startOfDay(for: Date()))! { continue }
+            for (f, c) in counts { total[f, default: 0] += c }
+        }
+        return total.sorted { $0.value > $1.value }.map { ($0.key, $0.value) }
+    }
     func stickLog() -> [Date] {
         (UserDefaults.standard.array(forKey: "stickLog") as? [Double] ?? []).map { Date(timeIntervalSince1970: $0) }
     }
@@ -844,6 +855,11 @@ final class AppStore {
         log.append(Date())
         if log.count > 5000 { log.removeFirst(log.count - 5000) }
         UserDefaults.standard.set(log.map { $0.timeIntervalSince1970 }, forKey: "stickLog")
+        var fl = UserDefaults.standard.dictionary(forKey: "flavorLog") as? [String: [String: Int]] ?? [:]
+        let df = DateFormatter(); df.dateFormat = "yyyy-MM-dd"
+        let key = df.string(from: Date())
+        fl[key, default: [:]][flavor, default: 0] += 1
+        UserDefaults.standard.set(fl, forKey: "flavorLog")
         if intervalReminder, let last {
             let gap = Date().timeIntervalSince(last)
             if gap > 7200 { notify(title: "间隔不错", body: "距上一根超过2小时，保持住") }
@@ -1331,6 +1347,29 @@ struct CostView: View {
         .navigationTitle("花费统计")
     }
 
+    func flavorCard(days: Int?) -> some View {
+        let items = store.flavorSummary(days: days)
+        let total = max(items.reduce(0) { $0 + $1.1 }, 1)
+        return Card {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("口味汇总").font(.headline).foregroundStyle(Theme.text)
+                if items.isEmpty {
+                    Text("暂无记录，之后抽的会按当前口味统计").font(.subheadline).foregroundStyle(Theme.sub)
+                } else {
+                    ForEach(items, id: \.0) { f, c in
+                        VStack(alignment: .leading, spacing: 5) {
+                            HStack {
+                                Text(f).foregroundStyle(Theme.text)
+                                Spacer()
+                                Text("\(c)根 · \(c * 100 / total)%").foregroundStyle(Theme.sub)
+                            }.font(.subheadline)
+                            ProgressView(value: Double(c) / Double(total)).tint(Theme.gold)
+                        }
+                    }
+                }
+            }
+        }
+    }
     func row(_ t: String, _ v: String) -> some View {
         HStack {
             Text(t).foregroundStyle(Theme.text)
@@ -1619,7 +1658,7 @@ struct SummaryDetailView: View {
             VStack(spacing: 18) {
                 if kind == .week { weekView }
                 else if kind == .month { monthView }
-                else { totalView }
+                else { VStack(spacing: 18) { totalView; flavorCard(days: nil) } }
             }.padding(18)
         }
         .background(Theme.sky)
@@ -1658,6 +1697,7 @@ struct SummaryDetailView: View {
                     row("达标天数", "\(counts.filter { $0 <= store.goal }.count)/7天")
                 }
             }
+            flavorCard(days: 7)
         }
     }
     var monthView: some View {
@@ -1710,6 +1750,7 @@ struct SummaryDetailView: View {
                     row("月预算", "¥\(Int(store.savingsAmount))")
                 }
             }
+            flavorCard(days: 31)
         }
     }
     var totalView: some View {
@@ -1730,6 +1771,30 @@ struct SummaryDetailView: View {
                 row("单日最低", "\(counts.values.min() ?? 0)根")
                 Divider().overlay(Theme.cardStroke)
                 row("记录总花费", "¥\(Int(Double(recorded) * store.pricePerStick))")
+            }
+        }
+    }
+    var totalWithFlavor: some View { totalView }
+    func flavorCard(days: Int?) -> some View {
+        let items = store.flavorSummary(days: days)
+        let total = max(items.reduce(0) { $0 + $1.1 }, 1)
+        return Card {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("口味汇总").font(.headline).foregroundStyle(Theme.text)
+                if items.isEmpty {
+                    Text("暂无记录，之后抽的会按当前口味统计").font(.subheadline).foregroundStyle(Theme.sub)
+                } else {
+                    ForEach(items, id: \.0) { f, c in
+                        VStack(alignment: .leading, spacing: 5) {
+                            HStack {
+                                Text(f).foregroundStyle(Theme.text)
+                                Spacer()
+                                Text("\(c)根 · \(c * 100 / total)%").foregroundStyle(Theme.sub)
+                            }.font(.subheadline)
+                            ProgressView(value: Double(c) / Double(total)).tint(Theme.gold)
+                        }
+                    }
+                }
             }
         }
     }
