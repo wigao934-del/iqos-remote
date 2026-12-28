@@ -102,6 +102,18 @@ struct RootView: View {
             DataView().tabItem { Label("数据", systemImage: "chart.bar.fill") }
         }
         .tint(Theme.gold)
+        .onChange(of: m.puffCount) { old, new in
+            m.saveCache(); AppStore.shared.syncWidget(m)
+            guard let new else { return }
+            let last = UserDefaults.standard.integer(forKey: "lastPuffTotal")
+            if last > 0, new > last {
+                for _ in 0..<min(new - last, 30) { AppStore.shared.recordStick() }
+                LiveActivityManager.shared.startIfNeeded(name: AppStore.shared.deviceName,
+                    holder: m.holderBattery, today: AppStore.shared.todayCount())
+            }
+            UserDefaults.standard.set(new, forKey: "lastPuffTotal")
+            AppStore.shared.checkGoal(m)
+        }
     }
 }
 
@@ -153,14 +165,6 @@ struct DeviceView: View {
                     LocationSaver.save(); m.saveCache()
                     UINotificationFeedbackGenerator().notificationOccurred(.success)
                     AppStore.shared.onConnected(m)
-                }
-            }
-            .onChange(of: m.puffCount) { old, new in
-                m.saveCache(); AppStore.shared.syncWidget(m); AppStore.shared.checkGoal(m)
-                if let old, let new, new > old {
-                    AppStore.shared.recordStick()
-                    LiveActivityManager.shared.startIfNeeded(name: AppStore.shared.deviceName,
-                        holder: m.holderBattery, today: AppStore.shared.todayCount())
                 }
             }
             .onChange(of: m.holderBattery) { _, _ in AppStore.shared.syncWidget(m) }
