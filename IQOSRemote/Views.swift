@@ -101,7 +101,7 @@ struct RootView: View {
             SettingsView().tabItem { Label("控制", systemImage: "slider.horizontal.3") }
             DataView().tabItem { Label("数据", systemImage: "chart.bar.fill") }
         }
-        .tint(.green)
+        .tint(Theme.gold)
     }
 }
 
