@@ -993,11 +993,20 @@ final class LiveActivityManager {
     static let shared = LiveActivityManager()
     private var activity: Activity<IQOSActivityAttributes>?
     func startIfNeeded(name: String, holder: Int?, today: Int) {
-        guard ActivityAuthorizationInfo().areActivitiesEnabled, activity == nil else { return }
+        guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
+        for a in Activity<IQOSActivityAttributes>.activities {
+            Task { await a.end(nil, dismissalPolicy: .immediate) }
+        }
+        let end = Date().addingTimeInterval(360)
         let attrs = IQOSActivityAttributes(deviceName: name)
         let state = IQOSActivityAttributes.ContentState(
-            endDate: Date().addingTimeInterval(360), holderBattery: holder ?? 0, todayCount: today)
-        activity = try? Activity.request(attributes: attrs, content: .init(state: state, staleDate: nil))
+            endDate: end, holderBattery: holder ?? 0, todayCount: today)
+        activity = try? Activity.request(attributes: attrs, content: .init(state: state, staleDate: end))
+        Task {
+            try? await Task.sleep(for: .seconds(365))
+            await activity?.end(nil, dismissalPolicy: .immediate)
+            activity = nil
+        }
     }
     func end() {
         Task { await activity?.end(nil, dismissalPolicy: .immediate); activity = nil }
