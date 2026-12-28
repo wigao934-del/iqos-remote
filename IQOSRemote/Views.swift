@@ -11,7 +11,7 @@ struct IQOSRemoteApp: App {
     var body: some Scene {
         WindowGroup {
             RootView().environment(manager)
-                .preferredColorScheme(.dark)
+                .preferredColorScheme(.light)
         }
     }
 }
@@ -19,25 +19,20 @@ struct IQOSRemoteApp: App {
 // MARK: - Theme
 
 enum Theme {
-    static let bg = Color(red: 0.055, green: 0.075, blue: 0.180)
+    static let bg = Color(red: 0.93, green: 0.96, blue: 0.98)
     static var sky: LinearGradient {
-        let h = Calendar.current.component(.hour, from: Date())
-        let colors: [Color]
-        switch h {
-        case 6..<10: colors = [Color(red:0.35,green:0.45,blue:0.70), Color(red:0.55,green:0.65,blue:0.85), Color(red:0.85,green:0.70,blue:0.55)]
-        case 10..<17: colors = [Color(red:0.20,green:0.45,blue:0.80), Color(red:0.35,green:0.60,blue:0.90), Color(red:0.55,green:0.75,blue:0.95)]
-        case 17..<20: colors = [Color(red:0.25,green:0.25,blue:0.55), Color(red:0.55,green:0.35,blue:0.55), Color(red:0.90,green:0.55,blue:0.40)]
-        default: colors = [Color(red:0.10,green:0.13,blue:0.32), Color(red:0.16,green:0.22,blue:0.45), Color(red:0.23,green:0.32,blue:0.55)]
-        }
-        return LinearGradient(colors: colors, startPoint: .top, endPoint: .bottom)
+        LinearGradient(colors: [Color(red:0.94,green:0.96,blue:0.98),
+                                Color(red:0.89,green:0.93,blue:0.97),
+                                Color(red:0.86,green:0.91,blue:0.96)],
+                       startPoint: .top, endPoint: .bottom)
     }
-    static let card = Color.white.opacity(0.13)
-    static let cardStroke = Color.white.opacity(0.18)
-    static let gold = Color(red: 0.45, green: 0.85, blue: 0.95)
-    static let goldLight = Color(red: 0.75, green: 0.95, blue: 1.0)
-    static let text = Color.white
-    static let sub = Color.white.opacity(0.65)
-    static let green = Color(red: 0.298, green: 0.812, blue: 0.494)
+    static let card = Color.white.opacity(0.55)
+    static let cardStroke = Color.white.opacity(0.75)
+    static let gold = Color(red: 0.04, green: 0.52, blue: 1.0)
+    static let goldLight = Color(red: 0.35, green: 0.70, blue: 1.0)
+    static let text = Color(red: 0.11, green: 0.11, blue: 0.12)
+    static let sub = Color.black.opacity(0.5)
+    static let green = Color(red: 0.19, green: 0.82, blue: 0.35)
 }
 
 struct Card<Content: View>: View {
@@ -71,7 +66,7 @@ struct BatteryRing: View {
     var body: some View {
         VStack(spacing: 10) {
             ZStack {
-                Circle().stroke(Color.white.opacity(0.08), lineWidth: 10)
+                Circle().stroke(Color.black.opacity(0.08), lineWidth: 10)
                 Circle()
                     .trim(from: 0, to: CGFloat(percent ?? 0) / 100)
                     .stroke(
@@ -203,6 +198,25 @@ struct DeviceView: View {
                 }
             }
             .padding(.vertical, 6)
+            VStack(spacing: 12) {
+                batteryBar("充电盒", m.chargerBattery, Theme.gold)
+                if m.model.hasHolder { batteryBar("烟杆", m.holderBattery, Theme.green) }
+            }
+            .padding(.top, 10)
+        }
+    }
+
+    func batteryBar(_ label: String, _ v: Int?, _ color: Color) -> some View {
+        VStack(spacing: 6) {
+            HStack { Text(label); Spacer(); Text(v.map { "\($0)%" } ?? "--") }
+                .font(.caption).foregroundStyle(Theme.sub)
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color.black.opacity(0.08))
+                    Capsule().fill(color)
+                        .frame(width: geo.size.width * CGFloat(v ?? 0) / 100)
+                }
+            }.frame(height: 7)
         }
     }
 
@@ -244,7 +258,7 @@ struct DeviceView: View {
                             Spacer()
                             Text("10 秒").font(.footnote).foregroundStyle(Theme.sub)
                         }
-                        .foregroundStyle(.black)
+                        .foregroundStyle(.white)
                         .padding(.vertical, 14).padding(.horizontal, 16)
                         .background(Theme.gold, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                     }
@@ -629,6 +643,12 @@ struct HistoryCard: View {
             SectionTitle(text: "每日根数")
             Card {
                 VStack(alignment: .leading, spacing: 12) {
+                    HStack {
+                        Text("近 7 天").font(.footnote).foregroundStyle(Theme.sub)
+                        Spacer()
+                        Text("本周共 \(days.reduce(0) { $0 + $1.1 }) 根")
+                            .font(.footnote).foregroundStyle(Theme.sub)
+                    }
                     if days.allSatisfy({ $0.1 == 0 }) {
                         Text("从今天开始记录，明天就能看到趋势")
                             .font(.footnote).foregroundStyle(Theme.sub)
@@ -636,10 +656,13 @@ struct HistoryCard: View {
                     HStack(alignment: .bottom, spacing: 10) {
                         ForEach(days, id: \.0) { d in
                             VStack(spacing: 6) {
-                                Text("\(d.1)").font(.caption2).foregroundStyle(Theme.sub)
-                                RoundedRectangle(cornerRadius: 5)
-                                    .fill(Theme.gold)
-                                    .frame(width: 22, height: max(6, CGFloat(d.1) * 3))
+                                ZStack {
+                                    RoundedRectangle(cornerRadius: 6)
+                                        .fill(d.0 == "今天" ? Theme.text : Theme.gold)
+                                        .frame(width: 30, height: max(26, CGFloat(d.1) * 3.2))
+                                    Text("\(d.1)")
+                                        .font(.caption.weight(.bold)).foregroundStyle(.white)
+                                }
                                 Text(d.0).font(.caption2).foregroundStyle(Theme.sub)
                             }
                             .frame(maxWidth: .infinity)
