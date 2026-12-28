@@ -31,8 +31,8 @@ enum Theme {
     }
     static let card = Color.white.opacity(0.55)
     static let cardStroke = Color.white.opacity(0.75)
-    static let gold = Color(red: 0.16, green: 0.72, blue: 0.32)
-    static let goldLight = Color(red: 0.35, green: 0.85, blue: 0.45)
+    static let gold = Color(red: 0.04, green: 0.52, blue: 1.0)
+    static let goldLight = Color(red: 0.35, green: 0.70, blue: 1.0)
     static let text = Color(red: 0.11, green: 0.11, blue: 0.12)
     static let sub = Color.black.opacity(0.5)
     static let green = Color(red: 0.19, green: 0.82, blue: 0.35)
@@ -1410,7 +1410,7 @@ struct SpendingCard: View {
                     Text("预算 ¥\(Int(store.savingsAmount))").foregroundStyle(Theme.sub)
                 }.font(.subheadline)
                 ProgressView(value: min(1, spend(store.monthCount()) / max(1, store.savingsAmount)))
-                    .tint(spend(store.monthCount()) > store.savingsAmount ? .red : .green)
+                    .tint(spend(store.monthCount()) > store.savingsAmount ? .red : .blue)
                 HStack {
                     Text("今日 ¥\(String(format: "%.1f", spend(store.todayCount())))")
                     Spacer()
@@ -1446,7 +1446,7 @@ struct HeatmapCard: View {
                                 Calendar.current.component(.hour, from: $0) / 2 == slot
                             }.count
                             RoundedRectangle(cornerRadius: 3)
-                                .fill(n == 0 ? Color.green.opacity(0.08) : Color.green.opacity(min(1, 0.25 + Double(n) * 0.25)))
+                                .fill(n == 0 ? Color.blue.opacity(0.08) : Color.blue.opacity(min(1, 0.25 + Double(n) * 0.25)))
                                 .frame(height: 14)
                         }
                     }
@@ -1657,7 +1657,7 @@ struct SummaryDetailView: View {
                             VStack(spacing: 6) {
                                 Text("\(c)").font(.caption).foregroundStyle(Theme.sub)
                                 RoundedRectangle(cornerRadius: 5)
-                                    .fill(c > store.goal ? Color.red.opacity(0.75) : Color.green.opacity(0.75))
+                                    .fill(c > store.goal ? Color.red.opacity(0.75) : Color.blue.opacity(0.75))
                                     .frame(height: max(6, CGFloat(c) / CGFloat(maxC) * 130))
                                 Text(day, format: .dateTime.weekday(.narrow)).font(.caption2).foregroundStyle(Theme.sub)
                             }.frame(maxWidth: .infinity)
@@ -1707,7 +1707,7 @@ struct SummaryDetailView: View {
                                 .frame(height: 42).frame(maxWidth: .infinity)
                                 .background(RoundedRectangle(cornerRadius: 9)
                                     .fill(c == 0 ? Color.gray.opacity(0.08) :
-                                          c > store.goal ? Color.red.opacity(0.28) : Color.green.opacity(0.12 + Double(min(c, store.goal)) / Double(max(store.goal,1)) * 0.3)))
+                                          c > store.goal ? Color.red.opacity(0.28) : Color.blue.opacity(0.12 + Double(min(c, store.goal)) / Double(max(store.goal,1)) * 0.3)))
                                 .foregroundStyle(Theme.text)
                             }.buttonStyle(.plain)
                         }
