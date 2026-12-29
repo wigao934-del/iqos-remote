@@ -1,0 +1,43 @@
+{
+  "name": "StickLog",
+  "identifier": "wigao934-del.sticklog.source",
+  "sourceURL": "https://raw.githubusercontent.com/wigao934-del/iqos-remote/main/apps.json",
+  "apps": [
+    {
+      "name": "StickLog",
+      "bundleIdentifier": "com.example.iqosremote",
+      "developerName": "Ka",
+      "subtitle": "IQOS 使用记录与设备控制",
+      "localizedDescription": "StickLog 通过蓝牙连接 IQOS ILUMA：今日目标与达标自动锁定、成就徽章、花费进度、口味汇总、时段热力图、间隔提醒。与 Philip Morris / IQOS 官方无关。",
+      "tintColor": "0A6CFF",
+      "category": "utilities",
+      "screenshots": [],
+      "versions": [
+        {
+          "version": "1.0.0",
+          "buildVersion": "1",
+          "date": "2026-12-29",
+          "localizedDescription": "纯白电光蓝界面、莫兰迪徽章、后台刷新、记录天数。",
+          "downloadURL": "https://github.com/wigao934-del/iqos-remote/releases/download/v1.0.0/StickLog-1.0.0.ipa",
+          "size": 351794,
+          "minOSVersion": "17.0"
+        }
+      ],
+      "appPermissions": {
+        "entitlements": [
+          {
+            "name": "Background Modes",
+            "reason": "后台保持蓝牙连接，继续记录根数。"
+          }
+        ],
+        "privacy": [
+          {
+            "name": "NSBluetoothAlwaysUsageDescription",
+            "usageDescription": "用于通过蓝牙连接和控制你的 IQOS 设备"
+          }
+        ]
+      }
+    }
+  ],
+  "news": []
+}
