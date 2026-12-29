@@ -5,6 +5,7 @@ import UserNotifications
 import CoreLocation
 import AppIntents
 import WidgetKit
+import CryptoKit
 import UIKit
 
 @main
@@ -95,7 +96,11 @@ struct BatteryRing: View {
 
 struct RootView: View {
     @Environment(IQOSManager.self) private var m
+    @AppStorage("activated") private var activated = false
     var body: some View {
+        if activated { mainTabs } else { ActivationView(activated: $activated) }
+    }
+    var mainTabs: some View {
         TabView {
             DeviceView().tabItem { Label("设备", systemImage: "dot.radiowaves.left.and.right") }
             SettingsView().tabItem { Label("控制", systemImage: "slider.horizontal.3") }
@@ -113,6 +118,50 @@ struct RootView: View {
             AppStore.shared.syncWidget(m)
             AppStore.shared.checkGoal(m)
         }
+    }
+}
+
+
+// MARK: - Activation gate
+
+struct ActivationView: View {
+    @Binding var activated: Bool
+    @State private var input = ""
+    @State private var wrong = false
+    // SHA-256 of the activation code (salted); the code itself is not in source.
+    private let expectedHash = "c82a51cbc7d0f66a4a8facde1db5fc396831501c1264009e53a93f7b51d91c9a"
+    var body: some View {
+        VStack(spacing: 22) {
+            Spacer()
+            Text("STICKLOG").font(.caption.weight(.bold)).tracking(3).foregroundStyle(Theme.gold)
+            Text("输入激活码").font(.system(size: 30, weight: .bold)).foregroundStyle(Theme.text)
+            Text("首次使用需要激活码，向作者获取")
+                .font(.subheadline).foregroundStyle(Theme.sub)
+            TextField("KAKA-XXXXXX", text: $input)
+                .textInputAutocapitalization(.characters)
+                .autocorrectionDisabled()
+                .multilineTextAlignment(.center)
+                .font(.system(size: 20, weight: .semibold, design: .monospaced))
+                .padding(.vertical, 16)
+                .background(Theme.card, in: RoundedRectangle(cornerRadius: 14))
+                .overlay(RoundedRectangle(cornerRadius: 14).stroke(wrong ? Color.red : Theme.cardStroke))
+            if wrong {
+                Text("激活码不对，再检查一下").font(.caption).foregroundStyle(.red)
+            }
+            Button {
+                let norm = input.uppercased().filter { $0.isLetter || $0.isNumber }
+                let digest = SHA256.hash(data: Data("sticklog:\(norm)".utf8))
+                    .map { String(format: "%02x", $0) }.joined()
+                if digest == expectedHash { activated = true } else { wrong = true }
+            } label: {
+                Text("激活").font(.headline).foregroundStyle(.white)
+                    .frame(maxWidth: .infinity).padding(.vertical, 16)
+                    .background(Theme.gold, in: RoundedRectangle(cornerRadius: 14))
+            }
+            Spacer()
+        }
+        .padding(.horizontal, 28)
+        .background(Theme.sky)
     }
 }
 
