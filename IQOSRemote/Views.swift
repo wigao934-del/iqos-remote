@@ -293,7 +293,7 @@ struct DeviceView: View {
         let today = store.todayCount()
         return Card {
             VStack(alignment: .leading, spacing: 8) {
-                Text("今日 · 目标 \(store.goal) 根").font(.footnote).foregroundStyle(Theme.sub)
+                Text("今日 · 限额 \(store.goal) 根").font(.footnote).foregroundStyle(Theme.sub)
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text("\(today)").font(.system(size: 72, weight: .bold)).monospacedDigit()
                         .foregroundStyle(today >= store.goal ? Color(red: 0.66, green: 0.44, blue: 0.33) : Theme.text)
@@ -306,7 +306,7 @@ struct DeviceView: View {
                             .frame(width: geo.size.width * CGFloat(min(today, store.goal)) / CGFloat(max(store.goal, 1)))
                     }
                 }.frame(height: 5)
-                Text(today >= store.goal ? "已达目标" : "还可 \(store.goal - today) 根")
+                Text(today >= store.goal ? "已达限额" : "还可 \(store.goal - today) 根")
                     .font(.footnote).foregroundStyle(Theme.sub)
             }
         }
@@ -961,7 +961,7 @@ final class AppStore {
         let target = max(autoGoalFloor, startGoal - max(0, days) / 7)
         if target < goal {
             goal = target
-            notify(title: "今日目标已下调", body: "自动降目标：本周目标 \(target) 根")
+            notify(title: "今日限额已下调", body: "自动降限额：本周限额 \(target) 根")
         }
     }
     var streakDays: Int {
@@ -1135,7 +1135,7 @@ final class AppStore {
         scheduleDaily()
     }
     func savedMoney() -> Double {
-        // 少抽 = 目标内省下：按记录天数 * goal - 实际根数
+        // 少抽 = 限额内省下：按记录天数 * goal - 实际根数
         let counts = dayCounts()
         guard !counts.isEmpty else { return 0 }
         let saved = max(0, counts.count * goal - counts.values.reduce(0, +))
@@ -1199,7 +1199,7 @@ final class AppStore {
         guard UserDefaults.standard.string(forKey: "autoLockedDay") != today else { return }
         UserDefaults.standard.set(today, forKey: "autoLockedDay")
         m.setLocked(true)
-        notify(title: "已达今日目标", body: "设备已自动锁定，明天0点解锁")
+        notify(title: "已达今日限额", body: "设备已自动锁定，明天0点解锁")
     }
 
     func onConnected(_ m: IQOSManager) {
@@ -1325,7 +1325,7 @@ struct LockCard: View {
                     Toggle(isOn: $store.autoLock) {
                         VStack(alignment: .leading, spacing: 3) {
                             Text("达标自动锁定").foregroundStyle(Theme.text)
-                            Text("到今日目标自动上锁，次日0点自动解锁")
+                            Text("到今日限额自动上锁，次日0点自动解锁")
                                 .font(.caption).foregroundStyle(Theme.sub)
                         }
                     }.tint(.green)
@@ -1529,7 +1529,7 @@ struct DataView: View {
         return Card {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
-                    Text("今日目标").font(.footnote).foregroundStyle(Theme.sub)
+                    Text("今日限额").font(.footnote).foregroundStyle(Theme.sub)
                     Spacer()
                     Menu {
                         ForEach(1...20, id: \.self) { n in
@@ -1557,7 +1557,7 @@ struct DataView: View {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text("\(today)").font(.system(size: 56, weight: .bold)).monospacedDigit()
                         .foregroundStyle(today >= store.goal ? Color(red: 0.66, green: 0.44, blue: 0.33) : Theme.text)
-                    Text("/ \(store.goal) 根\(today >= store.goal ? " · 已达目标" : " · 还可抽\(store.goal - today)根")")
+                    Text("/ \(store.goal) 根\(today >= store.goal ? " · 已达限额" : " · 还可抽\(store.goal - today)根")")
                         .font(.subheadline).foregroundStyle(Theme.sub)
                 }
                 GeometryReader { geo in
@@ -1570,13 +1570,13 @@ struct DataView: View {
                 Divider().overlay(Theme.cardStroke)
                 Toggle(isOn: $store.autoGoal) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("自动降目标").foregroundStyle(Theme.text)
-                        Text("每周目标减1根，降到\(store.autoGoalFloor)根为止")
+                        Text("自动降限额").foregroundStyle(Theme.text)
+                        Text("每周限额减1根，降到\(store.autoGoalFloor)根为止")
                             .font(.caption).foregroundStyle(Theme.sub)
                     }
                 }.tint(.green)
                 if store.autoGoal {
-                    Stepper("目标底线 \(store.autoGoalFloor) 根", value: $store.autoGoalFloor, in: 1...20)
+                    Stepper("限额底线 \(store.autoGoalFloor) 根", value: $store.autoGoalFloor, in: 1...20)
                         .foregroundStyle(Theme.text)
                 }
                 HStack {
@@ -1941,10 +1941,10 @@ struct BadgeDetailView: View {
     @State private var dragStart: Double = 0
     var detail: String {
         switch badge.id {
-        case "streak3": return "连续3天每日根数不超过今日目标即可解锁。克制不是戒掉，是自己说了算。"
+        case "streak3": return "连续3天每日根数不超过今日限额即可解锁。克制不是戒掉，是自己说了算。"
         case "best": return "单日根数创下新低并达标。纪录会一直刷新，看看你能压到几根。"
         case "drop": return "本周总根数比上周减少20%以上。趋势比单日更重要。"
-        case "streak7": return "连续7天达标。一整周都守住目标，习惯开始成型。"
+        case "streak7": return "连续7天达标。一整周都守住限额，习惯开始成型。"
         case "pig": return "本月花费不超过月预算。钱花在哪，心里有数。"
         case "gap": return "两根之间间隔超过4小时。间隔拉长，依赖就变轻。"
         case "owl": return "连续7天22点后不使用。睡前那根最难放下，放下就是赢。"
