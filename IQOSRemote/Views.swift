@@ -1,4 +1,4 @@
-//  Views.swift — Ka redesign v2: Apple Weather glass
+//  Views.swift — StickLog: 墨绿纸白 editorial + 莫兰迪徽章
 
 import SwiftUI
 import UserNotifications
@@ -22,20 +22,21 @@ struct IQOSRemoteApp: App {
 // MARK: - Theme
 
 enum Theme {
-    static let bg = Color(red: 0.93, green: 0.96, blue: 0.98)
+    // 墨绿 + 纸白
+    static let bg = Color(red: 0.969, green: 0.953, blue: 0.925)
     static var sky: LinearGradient {
-        LinearGradient(colors: [Color(red:0.94,green:0.96,blue:0.98),
-                                Color(red:0.89,green:0.93,blue:0.97),
-                                Color(red:0.86,green:0.91,blue:0.96)],
+        LinearGradient(colors: [Color(red:0.976,green:0.961,blue:0.937),
+                                Color(red:0.969,green:0.953,blue:0.925),
+                                Color(red:0.949,green:0.925,blue:0.878)],
                        startPoint: .top, endPoint: .bottom)
     }
-    static let card = Color.white.opacity(0.55)
-    static let cardStroke = Color.white.opacity(0.75)
-    static let gold = Color(red: 0.04, green: 0.52, blue: 1.0)
-    static let goldLight = Color(red: 0.35, green: 0.70, blue: 1.0)
-    static let text = Color(red: 0.11, green: 0.11, blue: 0.12)
-    static let sub = Color.black.opacity(0.5)
-    static let green = Color(red: 0.19, green: 0.82, blue: 0.35)
+    static let card = Color(red: 0.984, green: 0.973, blue: 0.945).opacity(0.72)
+    static let cardStroke = Color(red: 0.875, green: 0.839, blue: 0.769)
+    static let gold = Color(red: 0.090, green: 0.212, blue: 0.173)      // 墨绿（主色）
+    static let goldLight = Color(red: 0.725, green: 0.592, blue: 0.357) // 哑光黄铜
+    static let text = Color(red: 0.090, green: 0.212, blue: 0.173)
+    static let sub = Color(red: 0.478, green: 0.459, blue: 0.408)
+    static let green = Color(red: 0.204, green: 0.780, blue: 0.349)     // 仅开关
 }
 
 struct Card<Content: View>: View {
@@ -44,8 +45,8 @@ struct Card<Content: View>: View {
         content
             .padding(18)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Theme.card, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).stroke(Theme.cardStroke, lineWidth: 1))
+            .background(Theme.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(Theme.cardStroke, lineWidth: 1))
     }
 }
 
@@ -128,6 +129,7 @@ struct DeviceView: View {
                 VStack(spacing: 22) {
                     header
                     if m.state == .ready {
+                        todayHero
                         batteryCard
                         statsRow
                         HistoryCard(puffCount: m.puffCount)
@@ -135,6 +137,7 @@ struct DeviceView: View {
                         quickActions
                         deviceInfo
                     } else if m.chargerBattery != nil {
+                        todayHero
                         batteryCard
                         statsRow
                         HistoryCard(puffCount: m.puffCount)
@@ -174,7 +177,9 @@ struct DeviceView: View {
     var header: some View {
         HStack(alignment: .center) {
             VStack(alignment: .leading, spacing: 3) {
-                Text(AppStore.shared.deviceName).font(.system(size: 30, weight: .bold, design: .rounded))
+                Text("STICKLOG").font(.caption2.weight(.semibold)).tracking(2.4)
+                    .foregroundStyle(Theme.goldLight)
+                Text(AppStore.shared.deviceName).font(.system(size: 30, weight: .bold))
                     .foregroundStyle(Theme.text)
                 HStack(spacing: 6) {
                     Circle().fill(statusColor).frame(width: 8, height: 8)
@@ -182,7 +187,7 @@ struct DeviceView: View {
                 }
             }
             Spacer()
-            if m.busy { ProgressView().tint(.green) }
+            if m.busy { ProgressView().tint(Theme.gold) }
             if m.state == .ready {
                 Button { Task { await m.refreshAll() } } label: {
                     Image(systemName: "arrow.clockwise")
@@ -215,6 +220,30 @@ struct DeviceView: View {
         }
     }
 
+    var todayHero: some View {
+        let store = AppStore.shared
+        let today = store.todayCount()
+        return Card {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("今日 · 目标 \(store.goal) 根").font(.footnote).foregroundStyle(Theme.sub)
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text("\(today)").font(.system(size: 72, weight: .bold)).monospacedDigit()
+                        .foregroundStyle(today >= store.goal ? Color(red: 0.66, green: 0.44, blue: 0.33) : Theme.text)
+                    Text("/ \(store.goal) 根").font(.title3.weight(.medium)).foregroundStyle(Theme.sub)
+                }
+                GeometryReader { geo in
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(Theme.cardStroke.opacity(0.55))
+                        Capsule().fill(today >= store.goal ? Color(red: 0.66, green: 0.44, blue: 0.33) : Theme.gold)
+                            .frame(width: geo.size.width * CGFloat(min(today, store.goal)) / CGFloat(max(store.goal, 1)))
+                    }
+                }.frame(height: 5)
+                Text(today >= store.goal ? "已达目标" : "还可 \(store.goal - today) 根")
+                    .font(.footnote).foregroundStyle(Theme.sub)
+            }
+        }
+    }
+
     var batteryCard: some View {
         Card {
             HStack(alignment: .top) {
@@ -229,7 +258,7 @@ struct DeviceView: View {
             .padding(.vertical, 6)
             VStack(spacing: 12) {
                 batteryBar("充电盒", m.chargerBattery, Theme.gold)
-                if m.model.hasHolder { batteryBar("烟杆", m.holderBattery, Theme.green) }
+                if m.model.hasHolder { batteryBar("烟杆", m.holderBattery, Theme.goldLight) }
             }
             .padding(.top, 10)
         }
@@ -255,7 +284,7 @@ struct DeviceView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     Image(systemName: "flame.fill").foregroundStyle(Theme.gold)
                     Text(m.puffCount.map { "\($0)" } ?? "--")
-                        .font(.system(size: 28, weight: .bold, design: .rounded))
+                        .font(.system(size: 28, weight: .bold))
                         .foregroundStyle(Theme.text)
                     Text("累计根数").font(.footnote).foregroundStyle(Theme.sub)
                 }
@@ -264,7 +293,7 @@ struct DeviceView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     Image(systemName: "bolt.fill").foregroundStyle(Theme.gold)
                     Text(m.chargerVoltage.map { String(format: "%.2f", $0) } ?? "--")
-                        .font(.system(size: 28, weight: .bold, design: .rounded))
+                        .font(.system(size: 28, weight: .bold))
                         .foregroundStyle(Theme.text)
                     Text("充电盒电压 V").font(.footnote).foregroundStyle(Theme.sub)
                 }
@@ -333,9 +362,9 @@ struct DeviceView: View {
                 switch m.state {
                 case .scanning:
                     Button("停止搜索") { m.stopScan() }
-                        .buttonStyle(.bordered).tint(.green)
+                        .buttonStyle(.bordered).tint(Theme.gold)
                 case .connecting, .discovering:
-                    ProgressView().tint(.green)
+                    ProgressView().tint(Theme.gold)
                 default:
                     Button {
                         m.startScan()
@@ -343,8 +372,8 @@ struct DeviceView: View {
                         Text("搜索 IQOS").fontWeight(.semibold)
                             .frame(maxWidth: .infinity).padding(.vertical, 6)
                     }
-                    .buttonStyle(.borderedProminent).tint(.green)
-                    .foregroundStyle(.black)
+                    .buttonStyle(.borderedProminent).tint(Theme.gold)
+                    .foregroundStyle(Color(red: 0.969, green: 0.953, blue: 0.925))
                     .disabled(m.state == .bluetoothOff)
                 }
                 if m.savedID != nil, m.state != .ready {
@@ -361,7 +390,7 @@ struct DeviceView: View {
             Card {
                 if m.found.isEmpty {
                     HStack(spacing: 10) {
-                        ProgressView().tint(.green)
+                        ProgressView().tint(Theme.gold)
                         Text("搜索中… 请开盖唤醒 IQOS").foregroundStyle(Theme.sub)
                     }
                 } else {
@@ -416,7 +445,7 @@ struct SettingsView: View {
             ScrollView {
                 VStack(spacing: 22) {
                     HStack {
-                        Text("控制").font(.system(size: 30, weight: .bold, design: .rounded))
+                        Text("控制").font(.system(size: 30, weight: .bold))
                             .foregroundStyle(Theme.text)
                         Spacer()
                     }
@@ -605,8 +634,8 @@ struct DebugView: View {
                         .autocorrectionDisabled()
                         .foregroundStyle(Theme.text)
                     Button("发送") { m.sendRaw(hex) }
-                        .buttonStyle(.borderedProminent).tint(.green)
-                        .foregroundStyle(.black)
+                        .buttonStyle(.borderedProminent).tint(Theme.gold)
+                        .foregroundStyle(Color(red: 0.969, green: 0.953, blue: 0.925))
                         .disabled(m.state != .ready || hex.isEmpty)
                 }
                 .padding()
@@ -706,9 +735,9 @@ struct CleaningCard: View {
                         Button("已清洁") {
                             lastClean = puffCount ?? lastClean
                             UserDefaults.standard.set(lastClean, forKey: "lastCleanPuff")
-                        }.tint(.green)
+                        }.tint(Theme.gold)
                     }
-                    ProgressView(value: Double(min(since, 200)), total: 200).tint(.green)
+                    ProgressView(value: Double(min(since, 200)), total: 200).tint(Theme.gold)
                     if let loc = UserDefaults.standard.string(forKey: "lastLocation") {
                         Text("上次连接位置：\(loc)").font(.footnote).foregroundStyle(Theme.sub)
                     }
@@ -907,14 +936,14 @@ final class AppStore {
             return !log.contains { Calendar.current.isDate($0, inSameDayAs: day) && Calendar.current.component(.hour, from: $0) >= 22 }
         } && log.count > 20
         return [
-            Badge(id: "streak3", emoji: "🔥", name: "三日克制", desc: "连续3天达标", colors: [.orange, .red], unlocked: streak >= 3, progress: "还差\(max(0,3-streak))天", mark: "3", hexagon: true),
-            Badge(id: "best", emoji: "🏆", name: "单日最少", desc: "纪录\(best == 99 ? 0 : best)根", colors: [.yellow, .orange], unlocked: best <= goal, progress: "达标一天解锁", mark: "6", hexagon: false),
-            Badge(id: "drop", emoji: "🌱", name: "周降20%", desc: "越抽越少", colors: [.green, .teal], unlocked: lastWeek > 0 && Double(thisWeek) <= Double(lastWeek) * 0.8, progress: "本周\(thisWeek)/上周\(lastWeek)", mark: "20%", hexagon: true),
-            Badge(id: "streak7", emoji: "🌙", name: "七日克制", desc: "连续7天达标", colors: [.indigo, .blue], unlocked: streak >= 7, progress: "还差\(max(0,7-streak))天", mark: "7", hexagon: true),
-            Badge(id: "pig", emoji: "¥", name: "花费可控", desc: "本月花费达标", colors: [.pink, .purple], unlocked: Double(monthCount()) * pricePerStick <= savingsAmount, progress: "本月¥\(Int(Double(monthCount()) * pricePerStick))", mark: "¥", hexagon: false),
-            Badge(id: "gap", emoji: "⏰", name: "间隔大师", desc: "单次间隔4h", colors: [.cyan, .blue], unlocked: maxGap >= 14400, progress: "最长\(String(format: "%.1f", maxGap/3600))h", mark: "4h", hexagon: true),
-            Badge(id: "owl", emoji: "🦉", name: "早睡鸟", desc: "22点后不抽×7", colors: [.purple, .indigo], unlocked: lateFree, progress: "坚持一周", mark: "22", hexagon: false),
-            Badge(id: "shoe", emoji: "14", name: "两周克制", desc: "连续14天达标", colors: [.orange, .yellow], unlocked: streak >= 14, progress: "还差\(max(0,14-streak))天", mark: "14", hexagon: true),
+            Badge(id: "streak3", emoji: "🔥", name: "三日克制", desc: "连续3天达标", colors: [Color(red:0.753,green:0.541,blue:0.431), Color(red:0.663,green:0.443,blue:0.333)], unlocked: streak >= 3, progress: "还差\(max(0,3-streak))天", mark: "3", hexagon: true),
+            Badge(id: "best", emoji: "🏆", name: "单日最少", desc: "纪录\(best == 99 ? 0 : best)根", colors: [Color(red:0.788,green:0.659,blue:0.416), Color(red:0.690,green:0.553,blue:0.310)], unlocked: best <= goal, progress: "达标一天解锁", mark: "6", hexagon: false),
+            Badge(id: "drop", emoji: "🌱", name: "周降20%", desc: "越抽越少", colors: [Color(red:0.561,green:0.663,blue:0.596), Color(red:0.435,green:0.541,blue:0.478)], unlocked: lastWeek > 0 && Double(thisWeek) <= Double(lastWeek) * 0.8, progress: "本周\(thisWeek)/上周\(lastWeek)", mark: "20%", hexagon: true),
+            Badge(id: "streak7", emoji: "🌙", name: "七日克制", desc: "连续7天达标", colors: [Color(red:0.494,green:0.576,blue:0.659), Color(red:0.373,green:0.463,blue:0.557)], unlocked: streak >= 7, progress: "还差\(max(0,7-streak))天", mark: "7", hexagon: true),
+            Badge(id: "pig", emoji: "¥", name: "花费可控", desc: "本月花费达标", colors: [Color(red:0.761,green:0.604,blue:0.604), Color(red:0.659,green:0.482,blue:0.490)], unlocked: Double(monthCount()) * pricePerStick <= savingsAmount, progress: "本月¥\(Int(Double(monthCount()) * pricePerStick))", mark: "¥", hexagon: false),
+            Badge(id: "gap", emoji: "⏰", name: "间隔大师", desc: "单次间隔4h", colors: [Color(red:0.498,green:0.639,blue:0.627), Color(red:0.369,green:0.522,blue:0.502)], unlocked: maxGap >= 14400, progress: "最长\(String(format: "%.1f", maxGap/3600))h", mark: "4h", hexagon: true),
+            Badge(id: "owl", emoji: "🦉", name: "早睡鸟", desc: "22点后不抽×7", colors: [Color(red:0.608,green:0.557,blue:0.651), Color(red:0.490,green:0.435,blue:0.541)], unlocked: lateFree, progress: "坚持一周", mark: "22", hexagon: false),
+            Badge(id: "shoe", emoji: "14", name: "两周克制", desc: "连续14天达标", colors: [Color(red:0.710,green:0.604,blue:0.478), Color(red:0.588,green:0.478,blue:0.361)], unlocked: streak >= 14, progress: "还差\(max(0,14-streak))天", mark: "14", hexagon: true),
         ]
     }
     func syncWidget(_ m: IQOSManager) {
@@ -1127,7 +1156,7 @@ struct DataView: View {
                     VStack(spacing: 18) {
                         HStack {
                             VStack(alignment: .leading, spacing: 3) {
-                                Text("数据").font(.system(size: 30, weight: .bold, design: .rounded))
+                                Text("数据").font(.system(size: 30, weight: .bold))
                                     .foregroundStyle(Theme.text)
                                 Text("\(store.deviceName) · \(m.state == .ready ? "已连接" : "上次连接")")
                                     .font(.subheadline).foregroundStyle(Theme.sub)
@@ -1218,13 +1247,16 @@ struct DataView: View {
                         .foregroundStyle(Theme.text)
                     }
                 }
-                Text("\(today) / \(store.goal)根\(today >= store.goal ? " · 已达目标" : " · 还可抽\(store.goal - today)根")")
-                    .font(.system(size: 24, weight: .light))
-                    .foregroundStyle(today >= store.goal ? .red : Theme.text)
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text("\(today)").font(.system(size: 56, weight: .bold)).monospacedDigit()
+                        .foregroundStyle(today >= store.goal ? Color(red: 0.66, green: 0.44, blue: 0.33) : Theme.text)
+                    Text("/ \(store.goal) 根\(today >= store.goal ? " · 已达目标" : " · 还可抽\(store.goal - today)根")")
+                        .font(.subheadline).foregroundStyle(Theme.sub)
+                }
                 GeometryReader { geo in
                     ZStack(alignment: .leading) {
                         Capsule().fill(Color.black.opacity(0.08))
-                        Capsule().fill(today >= store.goal ? Color.red : Theme.green)
+                        Capsule().fill(today >= store.goal ? Color(red: 0.66, green: 0.44, blue: 0.33) : Theme.gold)
                             .frame(width: geo.size.width * CGFloat(min(today, store.goal)) / CGFloat(max(store.goal, 1)))
                     }
                 }.frame(height: 7)
@@ -1404,13 +1436,18 @@ struct BadgeWallCard: View {
     var body: some View {
         Card {
             VStack(alignment: .leading, spacing: 14) {
-                Text("成就徽章").font(.headline).foregroundStyle(Theme.text)
+                HStack {
+                    Text("成就徽章").font(.headline).foregroundStyle(Theme.text)
+                    Spacer()
+                    Text("已解锁 \(store.badges().filter { $0.unlocked }.count) / \(store.badges().count)")
+                        .font(.caption).foregroundStyle(Theme.sub)
+                }
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 4), spacing: 16) {
                     ForEach(store.badges()) { b in
                       NavigationLink { BadgeDetailView(badge: b) } label: {
                         VStack(spacing: 5) {
                             BadgeArt(badge: b).frame(width: 64, height: 64)
-                            .saturation(b.unlocked ? 1 : 0).opacity(b.unlocked ? 1 : 0.4)
+                            .saturation(b.unlocked ? 1 : 0.25).opacity(b.unlocked ? 1 : 0.55)
                             Text(b.name).font(.caption2).fontWeight(.bold).foregroundStyle(Theme.text)
                             Text(b.unlocked ? b.desc : b.progress).font(.system(size: 9)).foregroundStyle(Theme.sub)
                         }
@@ -1444,7 +1481,7 @@ struct SpendingCard: View {
                     Text("预算 ¥\(Int(store.savingsAmount))").foregroundStyle(Theme.sub)
                 }.font(.subheadline)
                 ProgressView(value: min(1, spend(store.monthCount()) / max(1, store.savingsAmount)))
-                    .tint(spend(store.monthCount()) > store.savingsAmount ? .red : .blue)
+                    .tint(spend(store.monthCount()) > store.savingsAmount ? Color(red: 0.66, green: 0.44, blue: 0.33) : Theme.gold)
                 HStack {
                     Text("今日 ¥\(String(format: "%.1f", spend(store.todayCount())))")
                     Spacer()
@@ -1480,7 +1517,7 @@ struct HeatmapCard: View {
                                 Calendar.current.component(.hour, from: $0) / 2 == slot
                             }.count
                             RoundedRectangle(cornerRadius: 3)
-                                .fill(n == 0 ? Color.blue.opacity(0.08) : Color.blue.opacity(min(1, 0.25 + Double(n) * 0.25)))
+                                .fill(n == 0 ? Theme.gold.opacity(0.08) : Theme.gold.opacity(min(1, 0.25 + Double(n) * 0.25)))
                                 .frame(height: 14)
                         }
                     }
@@ -1499,14 +1536,14 @@ struct ShareCardView: View {
     @State private var image: Image?
     var card: some View {
         VStack(spacing: 16) {
-            Text(store.deviceName).font(.system(size: 28, weight: .bold, design: .rounded))
+            Text(store.deviceName).font(.system(size: 28, weight: .bold))
             Text(annual ? "年度报告" : "今日战绩").foregroundStyle(.secondary)
             if annual {
-                Text("\(store.dayCounts().values.reduce(0, +))").font(.system(size: 56, weight: .bold, design: .rounded))
+                Text("\(store.dayCounts().values.reduce(0, +))").font(.system(size: 56, weight: .bold))
                 Text("全年总根数 · 总花费 ¥\(Int(Double(store.dayCounts().values.reduce(0, +)) * store.pricePerStick))")
                 Text("本月花费 ¥\(Int(Double(store.monthCount()) * store.pricePerStick))")
             } else {
-                Text("\(store.todayCount()) / \(store.goal)根").font(.system(size: 44, weight: .bold, design: .rounded))
+                Text("\(store.todayCount()) / \(store.goal)根").font(.system(size: 44, weight: .bold))
                 Text("本周 \(store.sum(days: 7))根 · 本周花费 ¥\(Int(Double(store.sum(days: 7)) * store.pricePerStick))")
             }
             HStack(spacing: 8) {
@@ -1517,7 +1554,7 @@ struct ShareCardView: View {
             Text("少抽一根，多练一组").font(.caption).foregroundStyle(.secondary)
         }
         .padding(28).frame(width: 340)
-        .background(RoundedRectangle(cornerRadius: 24).fill(.white))
+        .background(RoundedRectangle(cornerRadius: 24).fill(Theme.bg))
     }
     var body: some View {
         VStack(spacing: 20) {
@@ -1552,7 +1589,7 @@ struct Hexagon: Shape {
 struct BadgeArt: View {
     let badge: Badge
     var gold: LinearGradient {
-        LinearGradient(colors: [Color(red:0.96,green:0.83,blue:0.39), Color(red:0.79,green:0.59,blue:0.18), Color(red:0.98,green:0.89,blue:0.61)],
+        LinearGradient(colors: [Color(red:0.910,green:0.851,blue:0.722), Color(red:0.725,green:0.592,blue:0.357), Color(red:0.937,green:0.882,blue:0.761)],
                        startPoint: .topLeading, endPoint: .bottomTrailing)
     }
     var body: some View {
@@ -1571,8 +1608,8 @@ struct BadgeArt: View {
                 Circle().stroke(gold, lineWidth: 2.5).padding(14).offset(x: 8, y: 2)
             }
             Text(badge.mark)
-                .font(.system(size: badge.mark.count > 2 ? 17 : 26, weight: .heavy, design: .rounded))
-                .foregroundStyle(gold)
+                .font(.system(size: badge.mark.count > 2 ? 17 : 26, weight: .heavy))
+                .foregroundStyle(Color(red:1,green:0.973,blue:0.918))
                 .shadow(color: .black.opacity(0.18), radius: 1, y: 1)
         }
         .shadow(color: .black.opacity(0.18), radius: 4, y: 3)
@@ -1605,15 +1642,15 @@ struct BadgeDetailView: View {
     var flipped: Bool { cos(angle * .pi / 180) < 0 }
     var body: some View {
         VStack(spacing: 24) {
-            Text(badge.name).font(.system(size: 26, weight: .bold, design: .rounded)).foregroundStyle(Theme.text)
+            Text(badge.name).font(.system(size: 26, weight: .bold)).foregroundStyle(Theme.text)
             ZStack {
                 BadgeArt(badge: badge).frame(width: 190, height: 190)
                     .opacity(flipped ? 0 : 1)
                 ZStack {
-                    if badge.hexagon { Hexagon().fill(Color(red:0.17,green:0.18,blue:0.21)) }
-                    else { Circle().fill(Color(red:0.17,green:0.18,blue:0.21)) }
+                    if badge.hexagon { Hexagon().fill(Theme.gold) }
+                    else { Circle().fill(Theme.gold) }
                     VStack(spacing: 6) {
-                        Text("获得日期").font(.caption).foregroundStyle(Color(red:0.96,green:0.83,blue:0.39))
+                        Text("获得日期").font(.caption).foregroundStyle(Color(red:0.910,green:0.851,blue:0.722))
                         Text(unlockDate).font(.headline).foregroundStyle(.white)
                     }
                 }
@@ -1621,7 +1658,7 @@ struct BadgeDetailView: View {
                 .scaleEffect(x: -1, y: 1)
                 .opacity(flipped ? 1 : 0)
             }
-            .saturation(badge.unlocked ? 1 : 0).opacity(badge.unlocked ? 1 : 0.45)
+            .saturation(badge.unlocked ? 1 : 0.25).opacity(badge.unlocked ? 1 : 0.55)
             .rotation3DEffect(.degrees(angle), axis: (x: 0, y: 1, z: 0), perspective: 0.5)
             .gesture(DragGesture()
                 .onChanged { v in angle = dragStart + Double(v.translation.width) * 0.6 }
@@ -1691,7 +1728,7 @@ struct SummaryDetailView: View {
                             VStack(spacing: 6) {
                                 Text("\(c)").font(.caption).foregroundStyle(Theme.sub)
                                 RoundedRectangle(cornerRadius: 5)
-                                    .fill(c > store.goal ? Color.red.opacity(0.75) : Color.blue.opacity(0.75))
+                                    .fill(c > store.goal ? Color(red:0.66,green:0.44,blue:0.33).opacity(0.85) : Theme.gold.opacity(0.85))
                                     .frame(height: max(6, CGFloat(c) / CGFloat(maxC) * 130))
                                 Text(day, format: .dateTime.weekday(.narrow)).font(.caption2).foregroundStyle(Theme.sub)
                             }.frame(maxWidth: .infinity)
@@ -1742,7 +1779,7 @@ struct SummaryDetailView: View {
                                 .frame(height: 42).frame(maxWidth: .infinity)
                                 .background(RoundedRectangle(cornerRadius: 9)
                                     .fill(c == 0 ? Color.gray.opacity(0.08) :
-                                          c > store.goal ? Color.red.opacity(0.28) : Color.blue.opacity(0.12 + Double(min(c, store.goal)) / Double(max(store.goal,1)) * 0.3)))
+                                          c > store.goal ? Color(red:0.66,green:0.44,blue:0.33).opacity(0.35) : Theme.gold.opacity(0.12 + Double(min(c, store.goal)) / Double(max(store.goal,1)) * 0.3)))
                                 .foregroundStyle(Theme.text)
                             }.buttonStyle(.plain)
                         }
