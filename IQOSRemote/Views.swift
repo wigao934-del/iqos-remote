@@ -806,7 +806,7 @@ struct CleaningCard: View {
             Card {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack {
-                        Text(since >= 200 ? "该清洁烟杆了" : "距下次清洁还有 \(200 - since) 根")
+                        Text(since >= 200 ? "该清洁烟杆了" : "距下次清洁还有 \(200 - since) 根 · 已用 \(since)/200")
                             .foregroundStyle(Theme.text).fontWeight(.semibold)
                         Spacer()
                         Button("已清洁") {
@@ -815,6 +815,10 @@ struct CleaningCard: View {
                         }.tint(Theme.gold)
                     }
                     ProgressView(value: Double(min(since, 200)), total: 200).tint(Theme.gold)
+                    if UserDefaults.standard.object(forKey: "lastCleanPuff") == nil, let puffCount {
+                        Text("首次记录：从现在起每 200 根提醒清洁").font(.footnote).foregroundStyle(Theme.sub)
+                            .onAppear { lastClean = puffCount; UserDefaults.standard.set(lastClean, forKey: "lastCleanPuff") }
+                    }
                     if let loc = UserDefaults.standard.string(forKey: "lastLocation") {
                         Text("上次连接位置：\(loc)").font(.footnote).foregroundStyle(Theme.sub)
                     }
@@ -1010,11 +1014,6 @@ final class AppStore {
         goal = UserDefaults.standard.object(forKey: "dailyGoal") as? Int ?? goal
         flavor = UserDefaults.standard.string(forKey: "flavor") ?? flavor
         dataVersion += 1
-        if stockSticks > 0 {
-            stockSticks -= 1
-            if stockSticks == 40 { notify(title: "库存提醒", body: "只剩 2 包了，记得补货") }
-            if stockSticks == 0 { notify(title: "库存提醒", body: "库存用完了") }
-        }
         return true
     }
     /// Today's interval-lock minutes: base + 1 per day since first enabled, capped.
@@ -1125,6 +1124,11 @@ final class AppStore {
         counts[key, default: 0] += 1
         UserDefaults.standard.set(counts, forKey: "dayCount")
         dataVersion += 1
+        if stockSticks > 0 {
+            stockSticks -= 1
+            if stockSticks == 40 { notify(title: "库存提醒", body: "只剩 2 包了，记得补货") }
+            if stockSticks == 0 { notify(title: "库存提醒", body: "库存用完了") }
+        }
         if intervalReminder, let last {
             let gap = Date().timeIntervalSince(last)
             if gap > 7200 { notify(title: "间隔不错", body: "距上一根超过2小时，保持住") }
@@ -1365,7 +1369,7 @@ struct TodaySticksCard: View {
     @State private var store = AppStore.shared
     var body: some View {
         let today = store.stickLog().filter { Calendar.current.isDateInToday($0) }
-        let gaps: [Double] = zip(today.dropFirst(), today).map { $0.timeIntervalSince($1) }
+        let gaps: [Double] = zip(today.dropFirst(), today).map { $0.timeIntervalSince($1) }.filter { $0 <= 4 * 3600 }
         let avg = gaps.isEmpty ? nil : gaps.reduce(0, +) / Double(gaps.count) / 60
         VStack(spacing: 12) {
             SectionTitle(text: "今日每根")
@@ -1795,7 +1799,7 @@ struct SpendingCard: View {
                     }.font(.caption)
                 }
                 HStack {
-                    Text("本月已花 ¥\(Int(spend(store.monthCount())))").foregroundStyle(Theme.text)
+                    Text("本月已花 ¥\(String(format: "%.1f", spend(store.monthCount())))").foregroundStyle(Theme.text)
                     Spacer()
                     Text("预算 ¥\(Int(store.savingsAmount))").foregroundStyle(Theme.sub)
                 }.font(.subheadline)
@@ -1804,7 +1808,7 @@ struct SpendingCard: View {
                 HStack {
                     Text("今日 ¥\(String(format: "%.1f", spend(store.todayCount())))")
                     Spacer()
-                    Text("本周 ¥\(Int(spend(store.sum(days: 7))))")
+                    Text("本周 ¥\(String(format: "%.1f", spend(store.sum(days: 7))))")
                     Spacer()
                     Text("剩余 ¥\(Int(max(0, store.savingsAmount - spend(store.monthCount()))))")
                 }.font(.caption).foregroundStyle(Theme.sub)
