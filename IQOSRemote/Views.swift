@@ -1,4 +1,4 @@
-//  Views.swift — StickLog: 墨绿纸白 editorial + 莫兰迪徽章
+//  Views.swift — StickLog: 纯白电光蓝 + 莫兰迪徽章
 
 import SwiftUI
 import UserNotifications
@@ -22,20 +22,20 @@ struct IQOSRemoteApp: App {
 // MARK: - Theme
 
 enum Theme {
-    // 墨绿 + 纸白
-    static let bg = Color(red: 0.969, green: 0.953, blue: 0.925)
+    // 纯白 + 电光蓝
+    static let bg = Color.white
     static var sky: LinearGradient {
-        LinearGradient(colors: [Color(red:0.976,green:0.961,blue:0.937),
-                                Color(red:0.969,green:0.953,blue:0.925),
-                                Color(red:0.949,green:0.925,blue:0.878)],
+        LinearGradient(colors: [Color.white,
+                                Color(red:0.980,green:0.988,blue:1.0),
+                                Color(red:0.957,green:0.969,blue:0.980)],
                        startPoint: .top, endPoint: .bottom)
     }
-    static let card = Color(red: 0.984, green: 0.973, blue: 0.945).opacity(0.72)
-    static let cardStroke = Color(red: 0.875, green: 0.839, blue: 0.769)
-    static let gold = Color(red: 0.090, green: 0.212, blue: 0.173)      // 墨绿（主色）
-    static let goldLight = Color(red: 0.725, green: 0.592, blue: 0.357) // 哑光黄铜
-    static let text = Color(red: 0.090, green: 0.212, blue: 0.173)
-    static let sub = Color(red: 0.478, green: 0.459, blue: 0.408)
+    static let card = Color(red: 0.980, green: 0.984, blue: 0.988).opacity(0.85)
+    static let cardStroke = Color(red: 0.902, green: 0.914, blue: 0.929)
+    static let gold = Color(red: 0.039, green: 0.424, blue: 1.0)        // 电光蓝（主色）
+    static let goldLight = Color(red: 0.302, green: 0.580, blue: 1.0)   // 浅电光蓝
+    static let text = Color(red: 0.067, green: 0.078, blue: 0.094)
+    static let sub = Color(red: 0.478, green: 0.510, blue: 0.549)
     static let green = Color(red: 0.204, green: 0.780, blue: 0.349)     // 仅开关
 }
 
@@ -374,7 +374,7 @@ struct DeviceView: View {
                             .frame(maxWidth: .infinity).padding(.vertical, 6)
                     }
                     .buttonStyle(.borderedProminent).tint(Theme.gold)
-                    .foregroundStyle(Color(red: 0.969, green: 0.953, blue: 0.925))
+                    .foregroundStyle(.white)
                     .disabled(m.state == .bluetoothOff)
                 }
                 if m.savedID != nil, m.state != .ready {
@@ -636,7 +636,7 @@ struct DebugView: View {
                         .foregroundStyle(Theme.text)
                     Button("发送") { m.sendRaw(hex) }
                         .buttonStyle(.borderedProminent).tint(Theme.gold)
-                        .foregroundStyle(Color(red: 0.969, green: 0.953, blue: 0.925))
+                        .foregroundStyle(.white)
                         .disabled(m.state != .ready || hex.isEmpty)
                 }
                 .padding()
