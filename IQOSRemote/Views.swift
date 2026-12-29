@@ -113,6 +113,7 @@ struct RootView: View {
                     holder: m.holderBattery, today: AppStore.shared.todayCount())
             }
             UserDefaults.standard.set(new, forKey: "lastPuffTotal")
+            AppStore.shared.syncWidget(m)
             AppStore.shared.checkGoal(m)
         }
     }
@@ -700,10 +701,10 @@ struct HistoryCard: View {
         guard let total = puffCount else { days = load(); return }
         let df = DateFormatter(); df.dateFormat = "yyyy-MM-dd"
         let today = df.string(from: Date())
-        var base = UserDefaults.standard.dictionary(forKey: "dayBase") as? [String: Int] ?? [:]
-        if base[today] == nil { base[today] = total }
-        UserDefaults.standard.set(base, forKey: "dayBase")
         var counts = UserDefaults.standard.dictionary(forKey: "dayCount") as? [String: Int] ?? [:]
+        var base = UserDefaults.standard.dictionary(forKey: "dayBase") as? [String: Int] ?? [:]
+        if base[today] == nil { base[today] = total - (counts[today] ?? 0) }
+        UserDefaults.standard.set(base, forKey: "dayBase")
         counts[today] = max(0, total - (base[today] ?? total))
         UserDefaults.standard.set(counts, forKey: "dayCount")
         days = load()
@@ -833,6 +834,7 @@ final class AppStore {
     var intervalReminder: Bool { didSet { UserDefaults.standard.set(intervalReminder, forKey: "intervalReminder") } }
     var savingsName: String { didSet { UserDefaults.standard.set(savingsName, forKey: "savingsName") } }
     var savingsAmount: Double { didSet { UserDefaults.standard.set(savingsAmount, forKey: "savingsAmount") } }
+    var dataVersion = 0
 
     init() {
         let d = UserDefaults.standard
@@ -849,7 +851,8 @@ final class AppStore {
     }
 
     func dayCounts() -> [String: Int] {
-        UserDefaults.standard.dictionary(forKey: "dayCount") as? [String: Int] ?? [:]
+        _ = dataVersion
+        return UserDefaults.standard.dictionary(forKey: "dayCount") as? [String: Int] ?? [:]
     }
     func todayCount() -> Int {
         let df = DateFormatter(); df.dateFormat = "yyyy-MM-dd"
@@ -893,6 +896,10 @@ final class AppStore {
         let key = df.string(from: Date())
         fl[key, default: [:]][flavor, default: 0] += 1
         UserDefaults.standard.set(fl, forKey: "flavorLog")
+        var counts = UserDefaults.standard.dictionary(forKey: "dayCount") as? [String: Int] ?? [:]
+        counts[key, default: 0] += 1
+        UserDefaults.standard.set(counts, forKey: "dayCount")
+        dataVersion += 1
         if intervalReminder, let last {
             let gap = Date().timeIntervalSince(last)
             if gap > 7200 { notify(title: "间隔不错", body: "距上一根超过2小时，保持住") }
@@ -1447,7 +1454,7 @@ struct BadgeWallCard: View {
                       NavigationLink { BadgeDetailView(badge: b) } label: {
                         VStack(spacing: 5) {
                             BadgeArt(badge: b).frame(width: 64, height: 64)
-                            .saturation(b.unlocked ? 1 : 0.25).opacity(b.unlocked ? 1 : 0.55)
+                            .saturation(b.unlocked ? 1 : 0.45).opacity(b.unlocked ? 1 : 0.75)
                             Text(b.name).font(.caption2).fontWeight(.bold).foregroundStyle(Theme.text)
                             Text(b.unlocked ? b.desc : b.progress).font(.system(size: 9)).foregroundStyle(Theme.sub)
                         }
@@ -1658,7 +1665,7 @@ struct BadgeDetailView: View {
                 .scaleEffect(x: -1, y: 1)
                 .opacity(flipped ? 1 : 0)
             }
-            .saturation(badge.unlocked ? 1 : 0.25).opacity(badge.unlocked ? 1 : 0.55)
+            .saturation(badge.unlocked ? 1 : 0.45).opacity(badge.unlocked ? 1 : 0.75)
             .rotation3DEffect(.degrees(angle), axis: (x: 0, y: 1, z: 0), perspective: 0.5)
             .gesture(DragGesture()
                 .onChanged { v in angle = dragStart + Double(v.translation.width) * 0.6 }
