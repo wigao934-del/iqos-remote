@@ -14,7 +14,7 @@ struct IQOSProvider: TimelineProvider {
     }
     func getSnapshot(in context: Context, completion: @escaping (IQOSEntry) -> Void) { completion(load()) }
     func getTimeline(in context: Context, completion: @escaping (Timeline<IQOSEntry>) -> Void) {
-        completion(Timeline(entries: [load()], policy: .after(Date().addingTimeInterval(1800))))
+        completion(Timeline(entries: [load()], policy: .after(Date().addingTimeInterval(900))))
     }
     func load() -> IQOSEntry {
         let d = UserDefaults(suiteName: "group.com.example.iqosremote")

@@ -97,6 +97,7 @@ struct BatteryRing: View {
 
 struct RootView: View {
     @Environment(IQOSManager.self) private var m
+    @Environment(\.scenePhase) private var scenePhase
     @AppStorage("activated") private var activated = false
     var body: some View {
         if activated { mainTabs } else { ActivationView(activated: $activated) }
@@ -119,6 +120,9 @@ struct RootView: View {
             UserDefaults.standard.set(new, forKey: "lastPuffTotal")
             AppStore.shared.syncWidget(m)
             AppStore.shared.checkGoal(m)
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active || phase == .background { AppStore.shared.syncWidget(m) }
         }
     }
 }
@@ -228,7 +232,8 @@ struct DeviceView: View {
                 let d = UserDefaults(suiteName: "group.com.example.iqosremote")
                 d?.set(v ?? 0, forKey: "charger")
                 d?.set(m.holderBattery ?? 0, forKey: "holder")
-                WidgetCenter.shared.reloadAllTimelines()
+                d?.synchronize()
+        WidgetCenter.shared.reloadAllTimelines()
                 m.saveCache()
             }
             .onChange(of: m.state) { _, v in
@@ -1193,6 +1198,7 @@ final class AppStore {
         d?.set(sum(days: 7), forKey: "week")
         d?.set(deviceName, forKey: "name")
         d?.set(flavor, forKey: "flavor")
+        d?.synchronize()
         WidgetCenter.shared.reloadAllTimelines()
     }
 
