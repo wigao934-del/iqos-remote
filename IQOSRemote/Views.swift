@@ -6,6 +6,7 @@ import CoreLocation
 import AppIntents
 import WidgetKit
 import CryptoKit
+import UniformTypeIdentifiers
 import UIKit
 
 @main
@@ -166,6 +167,23 @@ struct ActivationView: View {
     }
 }
 
+
+struct StreakRow: View {
+    @State private var store = AppStore.shared
+    var body: some View {
+        Card {
+            HStack(spacing: 12) {
+                Text("🔥").font(.system(size: 30))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("连续达标 \(store.streakDays) 天").font(.headline).foregroundStyle(Theme.text)
+                    Text("历史最长 \(store.bestStreak) 天").font(.caption).foregroundStyle(Theme.sub)
+                }
+                Spacer()
+            }
+        }
+    }
+}
+
 // MARK: - Device tab
 
 struct DeviceView: View {
@@ -178,6 +196,7 @@ struct DeviceView: View {
                     header
                     if m.state == .ready {
                         todayHero
+                        StreakRow()
                         batteryCard
                         statsRow
                         HistoryCard(puffCount: m.puffCount)
@@ -186,6 +205,7 @@ struct DeviceView: View {
                         deviceInfo
                     } else if m.chargerBattery != nil {
                         todayHero
+                        StreakRow()
                         batteryCard
                         statsRow
                         HistoryCard(puffCount: m.puffCount)
@@ -897,6 +917,14 @@ final class AppStore {
     var intervalLockBase: Int { didSet { UserDefaults.standard.set(intervalLockBase, forKey: "intervalLockBase") } }
     var intervalLockCap: Int { didSet { UserDefaults.standard.set(intervalLockCap, forKey: "intervalLockCap") } }
     var dailyReport: Bool { didSet { UserDefaults.standard.set(dailyReport, forKey: "dailyReport"); scheduleDaily() } }
+    var autoGoal: Bool { didSet {
+        UserDefaults.standard.set(autoGoal, forKey: "autoGoal")
+        if autoGoal {
+            UserDefaults.standard.set(Calendar.current.startOfDay(for: Date()).timeIntervalSince1970, forKey: "autoGoalStart")
+            UserDefaults.standard.set(goal, forKey: "autoGoalStartGoal")
+        }
+    } }
+    var autoGoalFloor: Int { didSet { UserDefaults.standard.set(autoGoalFloor, forKey: "autoGoalFloor") } }
     var savingsName: String { didSet { UserDefaults.standard.set(savingsName, forKey: "savingsName") } }
     var savingsAmount: Double { didSet { UserDefaults.standard.set(savingsAmount, forKey: "savingsAmount") } }
     var dataVersion = 0
@@ -917,6 +945,70 @@ final class AppStore {
         intervalLockBase = d.object(forKey: "intervalLockBase") as? Int ?? 30
         intervalLockCap = d.object(forKey: "intervalLockCap") as? Int ?? 60
         dailyReport = d.object(forKey: "dailyReport") as? Bool ?? true
+        autoGoal = d.object(forKey: "autoGoal") as? Bool ?? false
+        autoGoalFloor = d.object(forKey: "autoGoalFloor") as? Int ?? 8
+    }
+    func applyAutoGoal() {
+        guard autoGoal else { return }
+        let start = UserDefaults.standard.double(forKey: "autoGoalStart")
+        let startGoal = UserDefaults.standard.integer(forKey: "autoGoalStartGoal")
+        guard start > 0, startGoal > 0 else { return }
+        let days = Calendar.current.dateComponents([.day],
+            from: Date(timeIntervalSince1970: start),
+            to: Calendar.current.startOfDay(for: Date())).day ?? 0
+        let target = max(autoGoalFloor, startGoal - max(0, days) / 7)
+        if target < goal {
+            goal = target
+            notify(title: "今日目标已下调", body: "自动降目标：本周目标 \(target) 根")
+        }
+    }
+    var streakDays: Int {
+        let counts = dayCounts(); let df = DateFormatter(); df.dateFormat = "yyyy-MM-dd"
+        var streak = 0
+        for i in 0...365 {
+            let day = Calendar.current.date(byAdding: .day, value: -i, to: Date())!
+            guard let c = counts[df.string(from: day)] else {
+                if i == 0 { continue } else { break }
+            }
+            if c <= goal { streak += 1 } else { break }
+        }
+        return streak
+    }
+    var bestStreak: Int {
+        let counts = dayCounts()
+        var best = 0, run = 0
+        for key in counts.keys.sorted() {
+            if let c = counts[key], c <= goal { run += 1; best = max(best, run) } else { run = 0 }
+        }
+        return max(best, streakDays)
+    }
+    func exportCSV() -> URL {
+        let counts = dayCounts()
+        var text = "date,count\n"
+        for key in counts.keys.sorted() { text += "\(key),\(counts[key] ?? 0)\n" }
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("sticklog.csv")
+        try? text.write(to: url, atomically: true, encoding: .utf8)
+        return url
+    }
+    func exportBackup() -> URL {
+        let keys = ["dayCount","stickLog","flavorLog","badgeDates","knownBadges","dailyGoal","flavor","flavors","pricePerStick","customName","autoLock","intervalLock","intervalLockBase","intervalLockCap","savingsAmount"]
+        var dict: [String: Any] = [:]
+        for k in keys { if let v = UserDefaults.standard.object(forKey: k) { dict[k] = v } }
+        let data = (try? JSONSerialization.data(withJSONObject: dict, options: [.prettyPrinted])) ?? Data()
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("sticklog-backup.json")
+        try? data.write(to: url)
+        return url
+    }
+    func importBackup(_ url: URL) -> Bool {
+        guard url.startAccessingSecurityScopedResource() else { return false }
+        defer { url.stopAccessingSecurityScopedResource() }
+        guard let data = try? Data(contentsOf: url),
+              let dict = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return false }
+        for (k, v) in dict { UserDefaults.standard.set(v, forKey: k) }
+        goal = UserDefaults.standard.object(forKey: "dailyGoal") as? Int ?? goal
+        flavor = UserDefaults.standard.string(forKey: "flavor") ?? flavor
+        dataVersion += 1
+        return true
     }
     /// Today's interval-lock minutes: base + 1 per day since first enabled, capped.
     var intervalLockMinutes: Int {
@@ -1032,6 +1124,7 @@ final class AppStore {
             else if gap < 3600 { notify(title: "间隔有点短", body: "距上一根不到1小时，慢一点") }
         }
         checkBadges()
+        applyAutoGoal()
         scheduleDaily()
     }
     func savedMoney() -> Double {
@@ -1113,6 +1206,7 @@ final class AppStore {
             }
         }
         maybeUnlockInterval(m)
+        applyAutoGoal()
         scheduleDaily()
         checkGoal(m)
     }
@@ -1292,6 +1386,8 @@ struct DataView: View {
     @State private var showGoalMenu = false
     @State private var newFlavor = ""
     @State private var addingFlavor = false
+    @State private var showImporter = false
+    @State private var importMsg: String?
 
     var body: some View {
         NavigationStack {
@@ -1337,6 +1433,18 @@ struct DataView: View {
                                 Divider().overlay(Theme.cardStroke)
                                 NavigationLink { ShareCardView(annual: true) } label: { summaryRow("年度报告", "生成长图") }
                                 Divider().overlay(Theme.cardStroke)
+                                ShareLink(item: store.exportCSV()) {
+                                    summaryRow("导出 CSV", "每日根数")
+                                }
+                                Divider().overlay(Theme.cardStroke)
+                                ShareLink(item: store.exportBackup()) {
+                                    summaryRow("导出备份", "JSON")
+                                }
+                                Divider().overlay(Theme.cardStroke)
+                                Button { showImporter = true } label: {
+                                    summaryRow("导入备份", "恢复数据")
+                                }
+                                Divider().overlay(Theme.cardStroke)
                                 Toggle(isOn: $store.dailyReport) {
                                     Text("每晚21点日报推送").foregroundStyle(Theme.text)
                                 }.tint(.green).padding(.vertical, 8)
@@ -1354,6 +1462,14 @@ struct DataView: View {
 
             }
             .onAppear { store.syncWidget(m) }
+            .fileImporter(isPresented: $showImporter, allowedContentTypes: [.json]) { result in
+                if case .success(let url) = result {
+                    importMsg = store.importBackup(url) ? "备份已恢复" : "导入失败，文件不对"
+                }
+            }
+            .alert(importMsg ?? "", isPresented: Binding(get: { importMsg != nil }, set: { if !$0 { importMsg = nil } })) {
+                Button("好") { importMsg = nil }
+            }
         }
     }
 
@@ -1409,6 +1525,18 @@ struct DataView: View {
                             .frame(width: geo.size.width * CGFloat(min(today, store.goal)) / CGFloat(max(store.goal, 1)))
                     }
                 }.frame(height: 7)
+                Divider().overlay(Theme.cardStroke)
+                Toggle(isOn: $store.autoGoal) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("自动降目标").foregroundStyle(Theme.text)
+                        Text("每周目标减1根，降到\(store.autoGoalFloor)根为止")
+                            .font(.caption).foregroundStyle(Theme.sub)
+                    }
+                }.tint(.green)
+                if store.autoGoal {
+                    Stepper("目标底线 \(store.autoGoalFloor) 根", value: $store.autoGoalFloor, in: 1...20)
+                        .foregroundStyle(Theme.text)
+                }
                 HStack {
                     Text("达标自动锁定").font(.footnote).foregroundStyle(Theme.sub)
                     Spacer()
