@@ -1398,6 +1398,8 @@ struct TodaySticksCard: View {
 
 struct InventoryCard: View {
     @State private var store = AppStore.shared
+    @State private var editing = false
+    @State private var input = ""
     var body: some View {
         VStack(spacing: 12) {
             SectionTitle(text: "库存")
@@ -1410,16 +1412,30 @@ struct InventoryCard: View {
                             .font(.subheadline).foregroundStyle(Theme.sub)
                     }
                     HStack(spacing: 10) {
+                        Button("+1根") { store.stockSticks += 1 }
+                            .frame(maxWidth: .infinity).padding(.vertical, 10)
+                            .background(Color.black.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
+                            .foregroundStyle(Theme.text)
                         ForEach([1, 5, 10], id: \.self) { packs in
                             Button("+\(packs)包") { store.stockSticks += packs * 20 }
                                 .frame(maxWidth: .infinity).padding(.vertical, 10)
                                 .background(Color.black.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
                                 .foregroundStyle(Theme.text)
                         }
-                        Button("-1包") { store.stockSticks = max(0, store.stockSticks - 20) }
+                        Button("设置") { input = "\(store.stockSticks)"; editing.toggle() }
                             .frame(maxWidth: .infinity).padding(.vertical, 10)
-                            .background(Color.black.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
-                            .foregroundStyle(Theme.text)
+                            .background(Theme.gold.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
+                            .foregroundStyle(Theme.gold)
+                    }
+                    if editing {
+                        HStack(spacing: 10) {
+                            TextField("库存根数", text: $input)
+                                .keyboardType(.numberPad).textFieldStyle(.roundedBorder)
+                            Button("保存") {
+                                if let v = Int(input), v >= 0 { store.stockSticks = v }
+                                editing = false
+                            }.fontWeight(.semibold)
+                        }
                     }
                     Text("每抽一根自动扣库存，剩2包提醒补货")
                         .font(.caption).foregroundStyle(Theme.sub)
