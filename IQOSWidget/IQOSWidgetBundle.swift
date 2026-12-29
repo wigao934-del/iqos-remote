@@ -5,6 +5,5 @@ import SwiftUI
 struct IQOSWidgetBundle: WidgetBundle {
     var body: some Widget {
         IQOSWidget()
-        IQOSLiveActivity()
     }
 }

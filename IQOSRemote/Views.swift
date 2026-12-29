@@ -5,7 +5,6 @@ import UserNotifications
 import CoreLocation
 import AppIntents
 import WidgetKit
-import ActivityKit
 import UIKit
 
 @main
@@ -109,8 +108,6 @@ struct RootView: View {
             let last = UserDefaults.standard.integer(forKey: "lastPuffTotal")
             if last > 0, new > last {
                 for _ in 0..<min(new - last, 30) { AppStore.shared.recordStick() }
-                LiveActivityManager.shared.startIfNeeded(name: AppStore.shared.deviceName,
-                    holder: m.holderBattery, today: AppStore.shared.todayCount())
             }
             UserDefaults.standard.set(new, forKey: "lastPuffTotal")
             AppStore.shared.syncWidget(m)
@@ -345,7 +342,7 @@ struct DeviceView: View {
                     Divider().overlay(Theme.cardStroke)
                     InfoRow("软件版本", m.softwareRevision)
                     Divider().overlay(Theme.cardStroke)
-                    InfoRow("使用天数", m.daysUsed.map { "\($0) 天" })
+                    InfoRow("记录天数", AppStore.shared.dayCounts().isEmpty ? nil : "\(AppStore.shared.dayCounts().count) 天")
                 }
             }
             Button("断开连接", role: .destructive) { m.disconnect() }
@@ -1020,41 +1017,6 @@ final class AppStore {
             let trigger = UNCalendarNotificationTrigger(dateMatching: dc, repeats: true)
             c.add(UNNotificationRequest(identifier: "weeklyReport", content: content, trigger: trigger))
         }
-    }
-}
-
-// MARK: - Live Activity
-
-struct IQOSActivityAttributes: ActivityAttributes {
-    struct ContentState: Codable, Hashable {
-        var endDate: Date
-        var holderBattery: Int
-        var todayCount: Int
-    }
-    var deviceName: String
-}
-
-final class LiveActivityManager {
-    static let shared = LiveActivityManager()
-    private var activity: Activity<IQOSActivityAttributes>?
-    func startIfNeeded(name: String, holder: Int?, today: Int) {
-        guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
-        for a in Activity<IQOSActivityAttributes>.activities {
-            Task { await a.end(nil, dismissalPolicy: .immediate) }
-        }
-        let end = Date().addingTimeInterval(360)
-        let attrs = IQOSActivityAttributes(deviceName: name)
-        let state = IQOSActivityAttributes.ContentState(
-            endDate: end, holderBattery: holder ?? 0, todayCount: today)
-        activity = try? Activity.request(attributes: attrs, content: .init(state: state, staleDate: end))
-        Task {
-            try? await Task.sleep(for: .seconds(365))
-            await activity?.end(nil, dismissalPolicy: .immediate)
-            activity = nil
-        }
-    }
-    func end() {
-        Task { await activity?.end(nil, dismissalPolicy: .immediate); activity = nil }
     }
 }
 
