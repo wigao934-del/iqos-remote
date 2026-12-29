@@ -925,6 +925,7 @@ final class AppStore {
         }
     } }
     var autoGoalFloor: Int { didSet { UserDefaults.standard.set(autoGoalFloor, forKey: "autoGoalFloor") } }
+    var stockSticks: Int { didSet { UserDefaults.standard.set(stockSticks, forKey: "stockSticks") } }
     var savingsName: String { didSet { UserDefaults.standard.set(savingsName, forKey: "savingsName") } }
     var savingsAmount: Double { didSet { UserDefaults.standard.set(savingsAmount, forKey: "savingsAmount") } }
     var dataVersion = 0
@@ -947,6 +948,7 @@ final class AppStore {
         dailyReport = d.object(forKey: "dailyReport") as? Bool ?? true
         autoGoal = d.object(forKey: "autoGoal") as? Bool ?? false
         autoGoalFloor = d.object(forKey: "autoGoalFloor") as? Int ?? 8
+        stockSticks = d.object(forKey: "stockSticks") as? Int ?? 0
     }
     func applyAutoGoal() {
         guard autoGoal else { return }
@@ -1008,6 +1010,11 @@ final class AppStore {
         goal = UserDefaults.standard.object(forKey: "dailyGoal") as? Int ?? goal
         flavor = UserDefaults.standard.string(forKey: "flavor") ?? flavor
         dataVersion += 1
+        if stockSticks > 0 {
+            stockSticks -= 1
+            if stockSticks == 40 { notify(title: "库存提醒", body: "只剩 2 包了，记得补货") }
+            if stockSticks == 0 { notify(title: "库存提醒", body: "库存用完了") }
+        }
         return true
     }
     /// Today's interval-lock minutes: base + 1 per day since first enabled, capped.
@@ -1364,7 +1371,7 @@ struct TodaySticksCard: View {
             SectionTitle(text: "今日每根")
             Card {
                 VStack(alignment: .leading, spacing: 10) {
-                    Text(avg.map { "平均间隔 \(Int($0)) 分钟 · 共 \(today.count) 根" } ?? "今天还没有记录")
+                    Text(avg.map { "平均间隔 \(Int($0)) 分钟 · 共 \(today.count) 根 · 尼古丁约 \(String(format: "%.1f", Double(today.count) * 0.5))mg" } ?? "今天还没有记录")
                         .font(.subheadline).foregroundStyle(Theme.sub)
                     if !today.isEmpty {
                         Text(today.map { $0.formatted(date: .omitted, time: .shortened) }.joined(separator: "  ·  "))
@@ -1373,6 +1380,40 @@ struct TodaySticksCard: View {
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+    }
+}
+
+
+struct InventoryCard: View {
+    @State private var store = AppStore.shared
+    var body: some View {
+        VStack(spacing: 12) {
+            SectionTitle(text: "库存")
+            Card {
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text("\(store.stockSticks)").font(.system(size: 34, weight: .bold)).monospacedDigit()
+                            .foregroundStyle(store.stockSticks <= 40 ? Color(red: 0.66, green: 0.44, blue: 0.33) : Theme.text)
+                        Text("根 · 约 \(String(format: "%.1f", Double(store.stockSticks) / 20)) 包")
+                            .font(.subheadline).foregroundStyle(Theme.sub)
+                    }
+                    HStack(spacing: 10) {
+                        ForEach([1, 5, 10], id: \.self) { packs in
+                            Button("+\(packs)包") { store.stockSticks += packs * 20 }
+                                .frame(maxWidth: .infinity).padding(.vertical, 10)
+                                .background(Color.black.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
+                                .foregroundStyle(Theme.text)
+                        }
+                        Button("-1包") { store.stockSticks = max(0, store.stockSticks - 20) }
+                            .frame(maxWidth: .infinity).padding(.vertical, 10)
+                            .background(Color.black.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
+                            .foregroundStyle(Theme.text)
+                    }
+                    Text("每抽一根自动扣库存，剩2包提醒补货")
+                        .font(.caption).foregroundStyle(Theme.sub)
+                }
             }
         }
     }
@@ -1421,6 +1462,7 @@ struct DataView: View {
                         goalCard
                         BadgeWallCard()
                         SpendingCard()
+                        InventoryCard()
                         HeatmapCard()
                         TodaySticksCard()
                         flavorCard
