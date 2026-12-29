@@ -1371,7 +1371,7 @@ struct TodaySticksCard: View {
             SectionTitle(text: "今日每根")
             Card {
                 VStack(alignment: .leading, spacing: 10) {
-                    Text(avg.map { "平均间隔 \(Int($0)) 分钟 · 共 \(today.count) 根 · 尼古丁约 \(String(format: "%.1f", Double(today.count) * 0.5))mg" } ?? "今天还没有记录")
+                    Text(avg.map { "平均间隔 \(Int($0)) 分钟 · 共 \(max(store.todayCount(), today.count)) 根 · 尼古丁约 \(String(format: "%.1f", Double(max(store.todayCount(), today.count)) * 0.5))mg" } ?? "今天还没有记录")
                         .font(.subheadline).foregroundStyle(Theme.sub)
                     if !today.isEmpty {
                         Text(today.map { $0.formatted(date: .omitted, time: .shortened) }.joined(separator: "  ·  "))
@@ -1842,7 +1842,7 @@ struct HeatmapCard: View {
                     }
                     let peak = Dictionary(grouping: recent) { Calendar.current.component(.hour, from: $0) }
                         .max { $0.value.count < $1.value.count }
-                    if let peak { Text("高峰时段 \(peak.key)点 · \(peak.value.count)根").font(.caption).foregroundStyle(Theme.sub) }
+                    if let peak { Text("已记录 \(recent.count) 根 · 高峰时段 \(peak.key)点 · \(peak.value.count)根").font(.caption).foregroundStyle(Theme.sub) }
                 }
             }
         }
