@@ -113,6 +113,7 @@ struct RootView: View {
             let last = UserDefaults.standard.integer(forKey: "lastPuffTotal")
             if last > 0, new > last {
                 for _ in 0..<min(new - last, 30) { AppStore.shared.recordStick() }
+                if new - last == 1 { AppStore.shared.applyIntervalLock(m) }
             }
             UserDefaults.standard.set(new, forKey: "lastPuffTotal")
             AppStore.shared.syncWidget(m)
@@ -887,6 +888,15 @@ final class AppStore {
     var pricePerStick: Double { didSet { UserDefaults.standard.set(pricePerStick, forKey: "pricePerStick") } }
     var weeklyReport: Bool { didSet { UserDefaults.standard.set(weeklyReport, forKey: "weeklyReport"); scheduleWeekly() } }
     var intervalReminder: Bool { didSet { UserDefaults.standard.set(intervalReminder, forKey: "intervalReminder") } }
+    var intervalLock: Bool { didSet {
+        UserDefaults.standard.set(intervalLock, forKey: "intervalLock")
+        if intervalLock, UserDefaults.standard.object(forKey: "intervalLockStart") == nil {
+            UserDefaults.standard.set(Calendar.current.startOfDay(for: Date()).timeIntervalSince1970, forKey: "intervalLockStart")
+        }
+    } }
+    var intervalLockBase: Int { didSet { UserDefaults.standard.set(intervalLockBase, forKey: "intervalLockBase") } }
+    var intervalLockCap: Int { didSet { UserDefaults.standard.set(intervalLockCap, forKey: "intervalLockCap") } }
+    var dailyReport: Bool { didSet { UserDefaults.standard.set(dailyReport, forKey: "dailyReport"); scheduleDaily() } }
     var savingsName: String { didSet { UserDefaults.standard.set(savingsName, forKey: "savingsName") } }
     var savingsAmount: Double { didSet { UserDefaults.standard.set(savingsAmount, forKey: "savingsAmount") } }
     var dataVersion = 0
@@ -903,6 +913,67 @@ final class AppStore {
         intervalReminder = d.object(forKey: "intervalReminder") as? Bool ?? true
         savingsName = d.string(forKey: "savingsName") ?? "一双跑鞋"
         savingsAmount = d.object(forKey: "savingsAmount") as? Double ?? 899
+        intervalLock = d.object(forKey: "intervalLock") as? Bool ?? false
+        intervalLockBase = d.object(forKey: "intervalLockBase") as? Int ?? 30
+        intervalLockCap = d.object(forKey: "intervalLockCap") as? Int ?? 60
+        dailyReport = d.object(forKey: "dailyReport") as? Bool ?? true
+    }
+    /// Today's interval-lock minutes: base + 1 per day since first enabled, capped.
+    var intervalLockMinutes: Int {
+        let start = UserDefaults.standard.double(forKey: "intervalLockStart")
+        guard start > 0 else { return intervalLockBase }
+        let days = Calendar.current.dateComponents([.day],
+            from: Date(timeIntervalSince1970: start),
+            to: Calendar.current.startOfDay(for: Date())).day ?? 0
+        return min(intervalLockCap, intervalLockBase + max(0, days))
+    }
+    var intervalLockUntil: Date? {
+        let t = UserDefaults.standard.double(forKey: "intervalLockUntil")
+        return t > 0 ? Date(timeIntervalSince1970: t) : nil
+    }
+    func applyIntervalLock(_ m: IQOSManager) {
+        guard intervalLock, m.state == .ready else { return }
+        let mins = intervalLockMinutes
+        let until = Date().addingTimeInterval(Double(mins) * 60)
+        UserDefaults.standard.set(until.timeIntervalSince1970, forKey: "intervalLockUntil")
+        m.setLocked(true)
+        let df = DateFormatter(); df.dateFormat = "HH:mm"
+        notify(title: "间隔锁已上锁", body: "锁 \(mins) 分钟，\(df.string(from: until)) 解锁")
+        let c = UNUserNotificationCenter.current()
+        c.removePendingNotificationRequests(withIdentifiers: ["intervalUnlock"])
+        let content = UNMutableNotificationContent()
+        content.title = "可以解锁了"; content.body = "打开 StickLog 自动解锁"
+        content.sound = .default
+        let trigger = UNTimeIntervalNotificationTrigger(timeInterval: Double(mins) * 60, repeats: false)
+        c.add(UNNotificationRequest(identifier: "intervalUnlock", content: content, trigger: trigger))
+    }
+    func maybeUnlockInterval(_ m: IQOSManager) {
+        guard let until = intervalLockUntil, Date() >= until, m.state == .ready else { return }
+        if autoLock, todayCount() >= goal { return }
+        UserDefaults.standard.removeObject(forKey: "intervalLockUntil")
+        m.setLocked(false)
+    }
+    func scheduleDaily() {
+        let c = UNUserNotificationCenter.current()
+        c.removePendingNotificationRequests(withIdentifiers: ["dailyReport"])
+        guard dailyReport else { return }
+        let counts = dayCounts(); let df = DateFormatter(); df.dateFormat = "yyyy-MM-dd"
+        let yesterday = Calendar.current.date(byAdding: .day, value: -1, to: Date())!
+        let body = "今日 \(todayCount()) 根 · 昨日 \(counts[df.string(from: yesterday)] ?? 0) 根 · 7日均值 \(String(format: "%.1f", Double(sum(days: 7)) / 7))"
+        c.requestAuthorization(options: [.alert, .sound]) { ok, _ in
+            guard ok else { return }
+            let content = UNMutableNotificationContent()
+            content.title = "今日日报"
+            content.body = body
+            content.sound = .default
+            var dc = Calendar.current.dateComponents([.year, .month, .day], from: Date())
+            dc.hour = 21; dc.minute = 0
+            var fire = Calendar.current.date(from: dc)!
+            if fire <= Date() { fire = Calendar.current.date(byAdding: .day, value: 1, to: fire)! }
+            let comps = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: fire)
+            let trigger = UNCalendarNotificationTrigger(dateMatching: comps, repeats: false)
+            c.add(UNNotificationRequest(identifier: "dailyReport", content: content, trigger: trigger))
+        }
     }
 
     func dayCounts() -> [String: Int] {
@@ -961,6 +1032,7 @@ final class AppStore {
             else if gap < 3600 { notify(title: "间隔有点短", body: "距上一根不到1小时，慢一点") }
         }
         checkBadges()
+        scheduleDaily()
     }
     func savedMoney() -> Double {
         // 少抽 = 目标内省下：按记录天数 * goal - 实际根数
@@ -1040,6 +1112,8 @@ final class AppStore {
                 UserDefaults.standard.removeObject(forKey: "autoLockedDay")
             }
         }
+        maybeUnlockInterval(m)
+        scheduleDaily()
         checkGoal(m)
     }
 
@@ -1129,6 +1203,24 @@ struct LockCard: View {
                             .foregroundStyle(Theme.text)
                     }
                     Divider().overlay(Theme.cardStroke)
+                    Toggle(isOn: $store.intervalLock) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("间隔锁").foregroundStyle(Theme.text)
+                            Text("每根后锁 \(store.intervalLockMinutes) 分钟，每天+1分钟，上限\(store.intervalLockCap)分钟")
+                                .font(.caption).foregroundStyle(Theme.sub)
+                        }
+                    }.tint(.green)
+                    if store.intervalLock {
+                        Stepper("起始时长 \(store.intervalLockBase) 分钟", value: $store.intervalLockBase, in: 5...120, step: 5)
+                            .foregroundStyle(Theme.text)
+                        Stepper("上限 \(store.intervalLockCap) 分钟", value: $store.intervalLockCap, in: 10...240, step: 10)
+                            .foregroundStyle(Theme.text)
+                        if let until = store.intervalLockUntil, until > Date() {
+                            Text("间隔锁解锁时间 \(until.formatted(date: .omitted, time: .shortened))")
+                                .font(.caption).foregroundStyle(Theme.sub)
+                        }
+                    }
+                    Divider().overlay(Theme.cardStroke)
                     Toggle(isOn: $store.autoLock) {
                         VStack(alignment: .leading, spacing: 3) {
                             Text("达标自动锁定").foregroundStyle(Theme.text)
@@ -1163,6 +1255,31 @@ struct CustomNameRow: View {
             TextField("名称", text: $draft)
             Button("取消", role: .cancel) {}
             Button("保存") { if !draft.isEmpty { store.deviceName = draft } }
+        }
+    }
+}
+
+
+struct TodaySticksCard: View {
+    @State private var store = AppStore.shared
+    var body: some View {
+        let today = store.stickLog().filter { Calendar.current.isDateInToday($0) }
+        let gaps: [Double] = zip(today.dropFirst(), today).map { $0.timeIntervalSince($1) }
+        let avg = gaps.isEmpty ? nil : gaps.reduce(0, +) / Double(gaps.count) / 60
+        VStack(spacing: 12) {
+            SectionTitle(text: "今日每根")
+            Card {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(avg.map { "平均间隔 \(Int($0)) 分钟 · 共 \(today.count) 根" } ?? "今天还没有记录")
+                        .font(.subheadline).foregroundStyle(Theme.sub)
+                    if !today.isEmpty {
+                        Text(today.map { $0.formatted(date: .omitted, time: .shortened) }.joined(separator: "  ·  "))
+                            .font(.footnote).foregroundStyle(Theme.text)
+                            .lineSpacing(6)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
         }
     }
 }
@@ -1209,6 +1326,7 @@ struct DataView: View {
                         BadgeWallCard()
                         SpendingCard()
                         HeatmapCard()
+                        TodaySticksCard()
                         flavorCard
 
                         Card {
@@ -1218,6 +1336,10 @@ struct DataView: View {
                                 NavigationLink { ShareCardView(annual: false) } label: { summaryRow("战绩卡分享", "生成图片") }
                                 Divider().overlay(Theme.cardStroke)
                                 NavigationLink { ShareCardView(annual: true) } label: { summaryRow("年度报告", "生成长图") }
+                                Divider().overlay(Theme.cardStroke)
+                                Toggle(isOn: $store.dailyReport) {
+                                    Text("每晚21点日报推送").foregroundStyle(Theme.text)
+                                }.tint(.green).padding(.vertical, 8)
                                 Divider().overlay(Theme.cardStroke)
                                 Toggle(isOn: $store.weeklyReport) {
                                     Text("每周报告推送").foregroundStyle(Theme.text)
