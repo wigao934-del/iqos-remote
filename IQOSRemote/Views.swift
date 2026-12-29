@@ -781,7 +781,7 @@ struct HistoryCard: View {
         var base = UserDefaults.standard.dictionary(forKey: "dayBase") as? [String: Int] ?? [:]
         if base[today] == nil { base[today] = total - (counts[today] ?? 0) }
         UserDefaults.standard.set(base, forKey: "dayBase")
-        counts[today] = max(0, total - (base[today] ?? total))
+        counts[today] = max(counts[today] ?? 0, total - (base[today] ?? total))
         UserDefaults.standard.set(counts, forKey: "dayCount")
         days = load()
     }
