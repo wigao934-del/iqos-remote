@@ -69,6 +69,14 @@ final class IQOSManager: NSObject {
     var autoReconnect: Bool {
         didSet { UserDefaults.standard.set(autoReconnect, forKey: "autoReconnect") }
     }
+    /// Keep the BLE link (and stick counting) alive in the background.
+    /// Needs the bluetooth-central background mode enabled in Xcode.
+    var backgroundRefresh: Bool {
+        didSet {
+            UserDefaults.standard.set(backgroundRefresh, forKey: "backgroundRefresh")
+            if backgroundRefresh, central?.state == .poweredOn, state == .idle { reconnectSaved() }
+        }
+    }
 
     // MARK: Private
     @ObservationIgnored private var central: CBCentralManager!
@@ -85,10 +93,13 @@ final class IQOSManager: NSObject {
 
     override init() {
         autoReconnect = UserDefaults.standard.object(forKey: "autoReconnect") as? Bool ?? true
+        backgroundRefresh = UserDefaults.standard.object(forKey: "backgroundRefresh") as? Bool ?? true
         super.init()
         loadCache()
         central = CBCentralManager(delegate: self, queue: .main,
-                                   options: [CBCentralManagerOptionShowPowerAlertKey: true])
+                                   options: [CBCentralManagerOptionShowPowerAlertKey: true,
+                                             CBCentralManagerOptionRestoreIdentifierKey: "sticklog-central"])
+        startBackgroundRefreshLoop()
     }
 
     var savedID: UUID? {
@@ -149,6 +160,19 @@ final class IQOSManager: NSObject {
         state = .connecting
         info("Waiting for saved device \(p.name ?? "IQOS")…")
         central.connect(p, options: nil)
+    }
+
+    /// While connected, re-read counters every few minutes so sticks smoked
+    /// with the app in the background are counted without opening it.
+    private func startBackgroundRefreshLoop() {
+        Task { @MainActor [weak self] in
+            while let self {
+                try? await Task.sleep(for: .seconds(300))
+                guard backgroundRefresh, state == .ready else { continue }
+                if let c = batteryChar { peripheral?.readValue(for: c) }
+                await readStats()
+            }
+        }
     }
 
     private func resetDeviceState() {
@@ -412,6 +436,25 @@ final class IQOSManager: NSObject {
 // MARK: - CBCentralManagerDelegate
 
 extension IQOSManager: CBCentralManagerDelegate {
+    nonisolated func centralManager(_ central: CBCentralManager, willRestoreState dict: [String: Any]) {
+        let peripherals = dict[CBCentralManagerRestoredStatePeripheralsKey] as? [CBPeripheral] ?? []
+        MainActor.assumeIsolated {
+            for p in peripherals {
+                peripheral = p
+                p.delegate = self
+                deviceName = p.name ?? deviceName
+                info("Restored connection to \(p.name ?? "IQOS")")
+                if p.state == .connected {
+                    state = .discovering
+                    p.discoverServices([IQOSUUID.coreService, IQOSUUID.deviceInfoService])
+                } else if backgroundRefresh {
+                    state = .connecting
+                    central.connect(p, options: nil)
+                }
+            }
+        }
+    }
+
     nonisolated func centralManagerDidUpdateState(_ central: CBCentralManager) {
         MainActor.assumeIsolated {
             switch central.state {
@@ -569,6 +612,7 @@ extension IQOSManager {
         if let v = chargerBattery { d.set(v, forKey: "cacheCharger") }
         if let v = holderBattery { d.set(v, forKey: "cacheHolder") }
         if let v = puffCount { d.set(v, forKey: "cachePuff") }
+        if let v = daysUsed { d.set(v, forKey: "cacheDays") }
         if let v = chargerVoltage { d.set(v, forKey: "cacheVoltage") }
         if model != .unknown { d.set(model.rawValue, forKey: "cacheModel") }
         if let v = deviceName { d.set(v, forKey: "cacheName") }
@@ -579,6 +623,7 @@ extension IQOSManager {
         if d.object(forKey: "cacheCharger") != nil { chargerBattery = d.integer(forKey: "cacheCharger") }
         if d.object(forKey: "cacheHolder") != nil { holderBattery = d.integer(forKey: "cacheHolder") }
         if d.object(forKey: "cachePuff") != nil { puffCount = d.integer(forKey: "cachePuff") }
+        if d.object(forKey: "cacheDays") != nil { daysUsed = d.integer(forKey: "cacheDays") }
         if d.object(forKey: "cacheVoltage") != nil { chargerVoltage = d.double(forKey: "cacheVoltage") }
         if let m = d.string(forKey: "cacheModel"), let model = DeviceModel(rawValue: m) { self.model = model }
         deviceName = d.string(forKey: "cacheName")

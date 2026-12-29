@@ -162,6 +162,7 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = "StickLog";
 				INFOPLIST_KEY_NSSupportsLiveActivities = YES;
+				INFOPLIST_KEY_UIBackgroundModes = "bluetooth-central";
 				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "记录 IQOS 上次连接位置，方便找回";
 				INFOPLIST_KEY_NSBluetoothAlwaysUsageDescription = "用于通过蓝牙连接和控制你的 IQOS 设备";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
@@ -190,6 +191,7 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = "StickLog";
 				INFOPLIST_KEY_NSSupportsLiveActivities = YES;
+				INFOPLIST_KEY_UIBackgroundModes = "bluetooth-central";
 				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "记录 IQOS 上次连接位置，方便找回";
 				INFOPLIST_KEY_NSBluetoothAlwaysUsageDescription = "用于通过蓝牙连接和控制你的 IQOS 设备";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;

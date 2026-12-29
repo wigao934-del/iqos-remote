@@ -344,6 +344,8 @@ struct DeviceView: View {
                     }
                     Divider().overlay(Theme.cardStroke)
                     InfoRow("软件版本", m.softwareRevision)
+                    Divider().overlay(Theme.cardStroke)
+                    InfoRow("使用天数", m.daysUsed.map { "\($0) 天" })
                 }
             }
             Button("断开连接", role: .destructive) { m.disconnect() }
@@ -528,8 +530,15 @@ struct SettingsView: View {
                     VStack(spacing: 12) {
                         SectionTitle(text: "连接")
                         Card {
-                            ToggleRow(title: "自动连接 / 断线重连", isOn: $mb.autoReconnect)
+                            VStack(spacing: 16) {
+                                ToggleRow(title: "自动连接 / 断线重连", isOn: $mb.autoReconnect)
+                                Divider().overlay(Theme.cardStroke)
+                                ToggleRow(title: "后台刷新", isOn: $mb.backgroundRefresh)
+                            }
                         }
+                        Text("后台刷新：切到后台也保持连接记根数，需在 Xcode 开启 Background Modes 的蓝牙选项")
+                            .font(.caption).foregroundStyle(Theme.sub)
+                            .frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 4)
                     }
                     CustomNameRow()
                 }
