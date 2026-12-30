@@ -1088,35 +1088,29 @@ final class AppStore {
     }
     func stock(of f: String) -> Int { flavorStock[f] ?? 0 }
     func batches(of f: String) -> [StockBatch] { flavorBatches[f] ?? [] }
-    /// Set one flavour's total stock with a pack price + currency.
-    /// Increase: added sticks form a NEW batch at the entered price.
-    /// Decrease: trim newest batches first (oldest kept, FIFO intact).
-    /// Unchanged total with a price: reprice the newest batch only.
+    /// 设置: flavour's whole stock becomes ONE batch at entered price.
     func setStock(_ value: Int, for f: String, packPrice: Double, currency: String) {
         let target = max(0, value)
-        var queue = batches(of: f)
-        let current = queue.reduce(0) { $0 + $1.sticks }
         let price = packPrice > 0 ? packPrice : kDefaultPackPriceCNY
         let cur = packPrice > 0 ? currency : "CNY"
         let perStick = price * currencyOption(cur).rateToCNY / 20
-        if target > current {
-            queue.append(StockBatch(sticks: target - current, packPrice: price,
-                                    currency: cur, cnyPerStick: perStick))
-        } else if target < current {
-            var excess = current - target
-            while excess > 0, var last = queue.last {
-                let cut = min(last.sticks, excess)
-                last.sticks -= cut
-                excess -= cut
-                if last.sticks > 0 { queue[queue.count - 1] = last } else { queue.removeLast() }
-            }
-        } else if target > 0, packPrice > 0, var last = queue.last {
-            last.packPrice = price
-            last.currency = cur
-            last.cnyPerStick = perStick
-            queue[queue.count - 1] = last
-        }
-        if queue.isEmpty { flavorBatches.removeValue(forKey: f) } else { flavorBatches[f] = queue }
+        if target == 0 { flavorBatches.removeValue(forKey: f) }
+        else { flavorBatches[f] = [StockBatch(sticks: target, packPrice: price,
+                                              currency: cur, cnyPerStick: perStick)] }
+        syncStockTotal()
+        dataVersion += 1
+    }
+    /// 加库存: append a NEW batch; FIFO means old batches smoked first.
+    func addStock(_ value: Int, for f: String, packPrice: Double, currency: String) {
+        let added = max(0, value)
+        guard added > 0 else { return }
+        let price = packPrice > 0 ? packPrice : kDefaultPackPriceCNY
+        let cur = packPrice > 0 ? currency : "CNY"
+        let perStick = price * currencyOption(cur).rateToCNY / 20
+        var queue = batches(of: f)
+        queue.append(StockBatch(sticks: added, packPrice: price,
+                                currency: cur, cnyPerStick: perStick))
+        flavorBatches[f] = queue
         syncStockTotal()
         dataVersion += 1
     }
@@ -1802,11 +1796,16 @@ struct InventoryCard: View {
         }
         .sheet(item: $editing) { target in
             StockEditSheet(flavor: target.flavor,
-                           sticks: store.stock(of: target.flavor),
+                           adding: target.adding,
+                           sticks: target.adding ? 20 : store.stock(of: target.flavor),
                            packPrice: store.batches(of: target.flavor).last?.packPrice
                                ?? store.pricePerStick * 20,
                            currency: store.batches(of: target.flavor).last?.currency ?? "CNY") { sticks, price, currency in
-                store.setStock(sticks, for: target.flavor, packPrice: price, currency: currency)
+                if target.adding {
+                    store.addStock(sticks, for: target.flavor, packPrice: price, currency: currency)
+                } else {
+                    store.setStock(sticks, for: target.flavor, packPrice: price, currency: currency)
+                }
             }
             .presentationDetents([.medium])
         }
@@ -1828,11 +1827,16 @@ struct InventoryCard: View {
                 if let days = store.daysLeft(stock: sticks, rate: store.flavorDailyRate(f)) {
                     Text("· 约 \(days) 天").font(.subheadline).foregroundStyle(Theme.sub)
                 }
-                Button("设置") { editing = StockEditTarget(flavor: f) }
+                Button("设置") { editing = StockEditTarget(flavor: f, adding: false) }
                 .font(.subheadline).foregroundStyle(Theme.gold)
                 .padding(.horizontal, 12).padding(.vertical, 6)
                 .overlay(RoundedRectangle(cornerRadius: 10)
                     .stroke(Theme.gold.opacity(0.45), lineWidth: 1))
+                .buttonStyle(.plain)
+                Button("加库存") { editing = StockEditTarget(flavor: f, adding: true) }
+                .font(.subheadline.weight(.semibold)).foregroundStyle(.white)
+                .padding(.horizontal, 12).padding(.vertical, 6)
+                .background(Theme.gold, in: RoundedRectangle(cornerRadius: 10))
                 .buttonStyle(.plain)
             }
             GeometryReader { geo in
@@ -1857,23 +1861,25 @@ struct InventoryCard: View {
 
 struct StockEditTarget: Identifiable {
     let flavor: String
-    var id: String { flavor }
+    let adding: Bool
+    var id: String { flavor + (adding ? "#add" : "#set") }
 }
 
-/// 设置库存 sheet: stock count + pack price + currency, live CNY hint.
-/// Increase = new FIFO batch at this price; decrease trims newest first;
-/// unchanged total reprices the newest batch.
+/// 库存 sheet: 设置 = total sticks, whole stock one batch at this price.
+/// 加库存 = added sticks appended as a new FIFO batch at this price.
 struct StockEditSheet: View {
     let flavor: String
+    let adding: Bool
     let onSave: (Int, Double, String) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var sticksText: String
     @State private var priceText: String
     @State private var currency: String
 
-    init(flavor: String, sticks: Int, packPrice: Double, currency: String,
+    init(flavor: String, adding: Bool, sticks: Int, packPrice: Double, currency: String,
          onSave: @escaping (Int, Double, String) -> Void) {
         self.flavor = flavor
+        self.adding = adding
         self.onSave = onSave
         _sticksText = State(initialValue: "\(sticks)")
         _priceText = State(initialValue: packPrice == packPrice.rounded()
@@ -1886,7 +1892,7 @@ struct StockEditSheet: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("库存根数") {
+                Section(adding ? "增加根数" : "库存根数（总根数）") {
                     TextField("根数", text: $sticksText).keyboardType(.numberPad)
                 }
                 Section("价格（每包 20 支）") {
@@ -1904,11 +1910,13 @@ struct StockEditSheet: View {
                     }
                 }
                 Section {
-                    Text("增加的根数按这个价格记为新一批，抽的时候先扣旧批次（先进先出）；减少时先减最新批次；根数不变只改最新批次价格。")
+                    Text(adding
+                         ? "新加的根数按这个价格单独记一批，加到现有库存后面；抽的时候先抽旧库存、按旧价格算，旧的抽完再抽这批。"
+                         : "填的是这个口味的总根数，保存后全部库存合并成一批，都按这个价格算。")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
-            .navigationTitle("设置\(flavor)")
+            .navigationTitle(adding ? "\(flavor)加库存" : "设置\(flavor)")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -1921,7 +1929,7 @@ struct StockEditSheet: View {
                         }
                         dismiss()
                     }
-                    .disabled((Int(sticksText) ?? -1) < 0)
+                    .disabled((Int(sticksText) ?? -1) < (adding ? 1 : 0))
                 }
             }
         }
