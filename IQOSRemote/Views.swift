@@ -970,8 +970,12 @@ final class AppStore {
         deviceName = d.string(forKey: "customName") ?? "IQOS"
         goal = d.object(forKey: "dailyGoal") as? Int ?? 12
         autoLock = d.object(forKey: "autoLock") as? Bool ?? true
-        flavor = d.string(forKey: "flavor") ?? "淡薄荷"
-        flavors = d.stringArray(forKey: "flavors") ?? ["淡薄荷", "浓原味"]
+        let localFlavor = d.string(forKey: "flavor") ?? "淡薄荷"
+        var localFlavors = d.stringArray(forKey: "flavors") ?? ["淡薄荷", "浓原味"]
+        if localFlavors.isEmpty { localFlavors = ["淡薄荷"] }
+        if !localFlavors.contains(localFlavor) { localFlavors.append(localFlavor) }
+        flavor = localFlavor
+        flavors = localFlavors
         pricePerStick = d.object(forKey: "pricePerStick") as? Double ?? 1.7
         weeklyReport = d.object(forKey: "weeklyReport") as? Bool ?? true
         intervalReminder = d.object(forKey: "intervalReminder") as? Bool ?? true
@@ -983,18 +987,20 @@ final class AppStore {
         dailyReport = d.object(forKey: "dailyReport") as? Bool ?? true
         autoGoal = d.object(forKey: "autoGoal") as? Bool ?? false
         autoGoalFloor = d.object(forKey: "autoGoalFloor") as? Int ?? 8
-        stockSticks = d.object(forKey: "stockSticks") as? Int ?? 0
-        if flavors.isEmpty { flavors = ["淡薄荷"] }
-        if !flavors.contains(flavor) { flavors.append(flavor) }
+        // Use locals until every stored property is initialized; reading
+        // self.flavor/flavors/stockSticks earlier is a compile error.
+        let localStock: [String: Int]
         if let saved = d.dictionary(forKey: "flavorStock") as? [String: Int] {
-            flavorStock = saved
+            localStock = saved
         } else {
             // Migration: assign the existing total to the current flavour.
-            flavorStock = stockSticks > 0 ? [flavor: stockSticks] : [:]
+            let total = d.object(forKey: "stockSticks") as? Int ?? 0
+            localStock = total > 0 ? [localFlavor: total] : [:]
         }
+        flavorStock = localStock
         flavorRatings = (d.dictionary(forKey: "flavorRatings") as? [String: Int] ?? [:])
             .filter { (1...5).contains($0.value) }
-        stockSticks = flavorStock.values.reduce(0, +)
+        stockSticks = localStock.values.reduce(0, +)
         // didSet does not fire in init; persist the migrated state explicitly.
         d.set(flavors, forKey: "flavors")
         d.set(flavorStock, forKey: "flavorStock")
