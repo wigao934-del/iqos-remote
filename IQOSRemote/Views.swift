@@ -937,6 +937,8 @@ final class AppStore {
     var stockSticks: Int { didSet { UserDefaults.standard.set(stockSticks, forKey: "stockSticks") } }
     /// Per-flavour stock; stockSticks is kept as the synced total for compatibility.
     var flavorStock: [String: Int] { didSet { UserDefaults.standard.set(flavorStock, forKey: "flavorStock") } }
+    /// Per-flavour 1-5 star ratings; absent key = unrated.
+    var flavorRatings: [String: Int] { didSet { UserDefaults.standard.set(flavorRatings, forKey: "flavorRatings") } }
     var savingsName: String { didSet { UserDefaults.standard.set(savingsName, forKey: "savingsName") } }
     var savingsAmount: Double { didSet { UserDefaults.standard.set(savingsAmount, forKey: "savingsAmount") } }
     var dataVersion = 0
@@ -968,6 +970,8 @@ final class AppStore {
             // Migration: assign the existing total to the current flavour.
             flavorStock = stockSticks > 0 ? [flavor: stockSticks] : [:]
         }
+        flavorRatings = (d.dictionary(forKey: "flavorRatings") as? [String: Int] ?? [:])
+            .filter { (1...5).contains($0.value) }
         stockSticks = flavorStock.values.reduce(0, +)
         // didSet does not fire in init; persist the migrated state explicitly.
         d.set(flavors, forKey: "flavors")
@@ -1031,6 +1035,9 @@ final class AppStore {
             }
         }
         UserDefaults.standard.set(fl, forKey: "flavorLog")
+        if let r = flavorRatings.removeValue(forKey: old) { flavorRatings[new] = r }
+        flavorRatings = (UserDefaults.standard.dictionary(forKey: "flavorRatings") as? [String: Int] ?? [:])
+            .filter { (1...5).contains($0.value) }
         syncStockTotal()
         dataVersion += 1
         return true
@@ -1042,10 +1049,35 @@ final class AppStore {
         guard flavors.count > 1, flavors.contains(f) else { return false }
         flavors.removeAll { $0 == f }
         flavorStock.removeValue(forKey: f)
+        flavorRatings.removeValue(forKey: f)
         if flavor == f { flavor = flavors.first ?? "淡薄荷" }
         syncStockTotal()
         dataVersion += 1
         return true
+    }
+    /// Set a 1-5 star rating; tapping the current rating again clears it.
+    func rateFlavor(_ f: String, stars: Int) {
+        if flavorRatings[f] == stars {
+            flavorRatings.removeValue(forKey: f)
+        } else {
+            flavorRatings[f] = min(max(stars, 1), 5)
+        }
+        dataVersion += 1
+    }
+    /// Flavours for the ranking card: rated first (rating desc, then count
+    /// desc), unrated last (count desc). Count = all-time sticks smoked.
+    var rankedFlavors: [(name: String, count: Int, rating: Int?)] {
+        let counts = Dictionary(uniqueKeysWithValues: flavorSummary(days: nil))
+        return flavors
+            .map { (name: $0, count: counts[$0] ?? 0, rating: flavorRatings[$0]) }
+            .sorted {
+                switch ($0.rating, $1.rating) {
+                case let (a?, b?): return a != b ? a > b : $0.count > $1.count
+                case (_?, nil): return true
+                case (nil, _?): return false
+                case (nil, nil): return $0.count > $1.count
+                }
+            }
     }
     func applyAutoGoal() {
         guard autoGoal else { return }
@@ -1090,7 +1122,7 @@ final class AppStore {
         return url
     }
     func exportBackup() -> URL {
-        let keys = ["dayCount","stickLog","flavorLog","badgeDates","knownBadges","dailyGoal","flavor","flavors","pricePerStick","customName","autoLock","intervalLock","intervalLockBase","intervalLockCap","savingsAmount","stockSticks","flavorStock"]
+        let keys = ["dayCount","stickLog","flavorLog","badgeDates","knownBadges","dailyGoal","flavor","flavors","pricePerStick","customName","autoLock","intervalLock","intervalLockBase","intervalLockCap","savingsAmount","stockSticks","flavorStock","flavorRatings"]
         var dict: [String: Any] = [:]
         for k in keys { if let v = UserDefaults.standard.object(forKey: k) { dict[k] = v } }
         let data = (try? JSONSerialization.data(withJSONObject: dict, options: [.prettyPrinted])) ?? Data()
@@ -1610,6 +1642,53 @@ struct InventoryCard: View {
     }
 }
 
+
+struct FlavorRankingCard: View {
+    @State private var store = AppStore.shared
+    private let amber = Color(red: 0.96, green: 0.62, blue: 0.04)
+
+    var body: some View {
+        VStack(spacing: 12) {
+            SectionTitle(text: "口味排行")
+            Card {
+                VStack(alignment: .leading, spacing: 0) {
+                    let rows = store.rankedFlavors
+                    ForEach(Array(rows.enumerated()), id: \.element.name) { idx, row in
+                        if idx > 0 { Divider().overlay(Theme.cardStroke) }
+                        HStack(spacing: 10) {
+                            Text(row.rating == nil ? "—" : "\(idx + 1)")
+                                .font(.headline).monospacedDigit()
+                                .foregroundStyle(row.rating == nil ? Theme.sub : Theme.gold)
+                                .frame(width: 24)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(row.name).font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(Theme.text)
+                                Text(row.rating == nil ? "未评分 · 抽了 \(row.count) 根" : "抽了 \(row.count) 根")
+                                    .font(.caption).foregroundStyle(Theme.sub)
+                            }
+                            Spacer()
+                            HStack(spacing: 2) {
+                                ForEach(1...5, id: \.self) { star in
+                                    Button { store.rateFlavor(row.name, stars: star) } label: {
+                                        Image(systemName: star <= (row.rating ?? 0) ? "star.fill" : "star")
+                                            .font(.body)
+                                            .foregroundStyle(star <= (row.rating ?? 0) ? amber : Color.black.opacity(0.18))
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                        }
+                        .padding(.vertical, 10)
+                    }
+                    Text("点星星打分，再点一次取消 · 长按口味可改名/删除")
+                        .font(.caption).foregroundStyle(Theme.sub)
+                        .padding(.top, 4)
+                }
+            }
+        }
+    }
+}
+
 // MARK: - Data tab
 
 struct DataView: View {
@@ -1661,6 +1740,7 @@ struct DataView: View {
                         HeatmapCard()
                         TodaySticksCard()
                         flavorCard
+                        FlavorRankingCard()
 
                         Card {
                             VStack(spacing: 0) {
