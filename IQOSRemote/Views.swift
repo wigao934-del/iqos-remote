@@ -935,6 +935,8 @@ final class AppStore {
     } }
     var autoGoalFloor: Int { didSet { UserDefaults.standard.set(autoGoalFloor, forKey: "autoGoalFloor") } }
     var stockSticks: Int { didSet { UserDefaults.standard.set(stockSticks, forKey: "stockSticks") } }
+    /// Per-flavour stock; stockSticks is kept as the synced total for compatibility.
+    var flavorStock: [String: Int] { didSet { UserDefaults.standard.set(flavorStock, forKey: "flavorStock") } }
     var savingsName: String { didSet { UserDefaults.standard.set(savingsName, forKey: "savingsName") } }
     var savingsAmount: Double { didSet { UserDefaults.standard.set(savingsAmount, forKey: "savingsAmount") } }
     var dataVersion = 0
@@ -958,6 +960,92 @@ final class AppStore {
         autoGoal = d.object(forKey: "autoGoal") as? Bool ?? false
         autoGoalFloor = d.object(forKey: "autoGoalFloor") as? Int ?? 8
         stockSticks = d.object(forKey: "stockSticks") as? Int ?? 0
+        if flavors.isEmpty { flavors = ["淡薄荷"] }
+        if !flavors.contains(flavor) { flavors.append(flavor) }
+        if let saved = d.dictionary(forKey: "flavorStock") as? [String: Int] {
+            flavorStock = saved
+        } else {
+            // Migration: assign the existing total to the current flavour.
+            flavorStock = stockSticks > 0 ? [flavor: stockSticks] : [:]
+        }
+        stockSticks = flavorStock.values.reduce(0, +)
+        // didSet does not fire in init; persist the migrated state explicitly.
+        d.set(flavors, forKey: "flavors")
+        d.set(flavorStock, forKey: "flavorStock")
+        d.set(stockSticks, forKey: "stockSticks")
+    }
+    private func syncStockTotal() { stockSticks = flavorStock.values.reduce(0, +) }
+    func stock(of f: String) -> Int { flavorStock[f] ?? 0 }
+    func addStock(_ delta: Int, to f: String) {
+        flavorStock[f] = max(0, stock(of: f) + delta)
+        syncStockTotal()
+    }
+    func setStock(_ value: Int, for f: String) {
+        flavorStock[f] = max(0, value)
+        syncStockTotal()
+    }
+    /// Average sticks/day over the last 7 days; nil when data is too thin.
+    var dailyAverage7: Double? {
+        let counts = dayCounts(); let df = DateFormatter(); df.dateFormat = "yyyy-MM-dd"
+        var total = 0, recorded = 0
+        for i in 0..<7 {
+            let d = Calendar.current.date(byAdding: .day, value: -i, to: Date())!
+            if let c = counts[df.string(from: d)] { total += c; recorded += 1 }
+        }
+        guard recorded >= 3, total > 0 else { return nil }
+        return Double(total) / 7
+    }
+    /// Forecast days the given stock lasts at the given daily rate.
+    func daysLeft(stock: Int, rate: Double?) -> Int? {
+        guard let rate, rate > 0 else { return nil }
+        return Int((Double(stock) / rate).rounded())
+    }
+    /// Daily rate for one flavour: its last-7-days usage, else an equal
+    /// share of the total average.
+    func flavorDailyRate(_ f: String) -> Double? {
+        guard let avg = dailyAverage7 else { return nil }
+        let recent = flavorSummary(days: 7).first { $0.0 == f }?.1 ?? 0
+        if recent > 0 { return Double(recent) / 7 }
+        return avg / Double(max(flavors.count, 1))
+    }
+    var stockRunOutDate: Date? {
+        guard let days = daysLeft(stock: stockSticks, rate: dailyAverage7) else { return nil }
+        return Calendar.current.date(byAdding: .day, value: days, to: Date())
+    }
+    /// Rename a flavour everywhere: list, current, stock key and history,
+    /// so flavour statistics do not split. Returns false if invalid/duplicate.
+    @discardableResult
+    func renameFlavor(_ old: String, to rawNew: String) -> Bool {
+        let new = rawNew.trimmingCharacters(in: .whitespaces)
+        guard !new.isEmpty, new != old, !flavors.contains(new),
+              let idx = flavors.firstIndex(of: old) else { return false }
+        flavors[idx] = new
+        if flavor == old { flavor = new }
+        if let v = flavorStock.removeValue(forKey: old) {
+            flavorStock[new] = stock(of: new) + v
+        }
+        var fl = UserDefaults.standard.dictionary(forKey: "flavorLog") as? [String: [String: Int]] ?? [:]
+        for day in fl.keys {
+            if let c = fl[day]?.removeValue(forKey: old) {
+                fl[day, default: [:]][new, default: 0] += c
+            }
+        }
+        UserDefaults.standard.set(fl, forKey: "flavorLog")
+        syncStockTotal()
+        dataVersion += 1
+        return true
+    }
+    /// Delete a flavour from the selectable list and drop its stock row.
+    /// Historical flavour statistics are retained. Last flavour is kept.
+    @discardableResult
+    func deleteFlavor(_ f: String) -> Bool {
+        guard flavors.count > 1, flavors.contains(f) else { return false }
+        flavors.removeAll { $0 == f }
+        flavorStock.removeValue(forKey: f)
+        if flavor == f { flavor = flavors.first ?? "淡薄荷" }
+        syncStockTotal()
+        dataVersion += 1
+        return true
     }
     func applyAutoGoal() {
         guard autoGoal else { return }
@@ -1002,7 +1090,7 @@ final class AppStore {
         return url
     }
     func exportBackup() -> URL {
-        let keys = ["dayCount","stickLog","flavorLog","badgeDates","knownBadges","dailyGoal","flavor","flavors","pricePerStick","customName","autoLock","intervalLock","intervalLockBase","intervalLockCap","savingsAmount"]
+        let keys = ["dayCount","stickLog","flavorLog","badgeDates","knownBadges","dailyGoal","flavor","flavors","pricePerStick","customName","autoLock","intervalLock","intervalLockBase","intervalLockCap","savingsAmount","stockSticks","flavorStock"]
         var dict: [String: Any] = [:]
         for k in keys { if let v = UserDefaults.standard.object(forKey: k) { dict[k] = v } }
         let data = (try? JSONSerialization.data(withJSONObject: dict, options: [.prettyPrinted])) ?? Data()
@@ -1018,6 +1106,16 @@ final class AppStore {
         for (k, v) in dict { UserDefaults.standard.set(v, forKey: k) }
         goal = UserDefaults.standard.object(forKey: "dailyGoal") as? Int ?? goal
         flavor = UserDefaults.standard.string(forKey: "flavor") ?? flavor
+        flavors = UserDefaults.standard.stringArray(forKey: "flavors") ?? flavors
+        if flavors.isEmpty { flavors = ["淡薄荷"] }
+        if !flavors.contains(flavor) { flavors.append(flavor) }
+        if let saved = UserDefaults.standard.dictionary(forKey: "flavorStock") as? [String: Int] {
+            flavorStock = saved
+        } else {
+            let total = UserDefaults.standard.object(forKey: "stockSticks") as? Int ?? 0
+            flavorStock = total > 0 ? [flavor: total] : [:]
+        }
+        syncStockTotal()
         dataVersion += 1
         return true
     }
@@ -1129,9 +1227,11 @@ final class AppStore {
         counts[key, default: 0] += 1
         UserDefaults.standard.set(counts, forKey: "dayCount")
         dataVersion += 1
-        if stockSticks > 0 {
-            stockSticks -= 1
-            if stockSticks == 40 { notify(title: "库存提醒", body: "只剩 2 包了，记得补货") }
+        if stock(of: flavor) > 0 {
+            flavorStock[flavor] = stock(of: flavor) - 1
+            syncStockTotal()
+            if stock(of: flavor) == 29 { notify(title: "库存提醒", body: "\(flavor) 只剩 29 根，记得补货") }
+            if stockSticks == 40 { notify(title: "库存提醒", body: "总库存只剩 2 包了，记得补货") }
             if stockSticks == 0 { notify(title: "库存提醒", body: "库存用完了") }
         }
         if intervalReminder, let last {
@@ -1400,6 +1500,16 @@ struct InventoryCard: View {
     @State private var store = AppStore.shared
     @State private var editing = false
     @State private var input = ""
+    @State private var selectedFlavor = ""
+    private let warn = Color(red: 0.96, green: 0.62, blue: 0.04)
+
+    private var target: String {
+        store.flavors.contains(selectedFlavor) ? selectedFlavor : store.flavor
+    }
+    private var rows: [String] {
+        store.flavors + store.flavorStock.keys.filter { !store.flavors.contains($0) }.sorted()
+    }
+
     var body: some View {
         VStack(spacing: 12) {
             SectionTitle(text: "库存")
@@ -1410,38 +1520,93 @@ struct InventoryCard: View {
                             .foregroundStyle(store.stockSticks <= 40 ? Color(red: 0.66, green: 0.44, blue: 0.33) : Theme.text)
                         Text("根 · 约 \(String(format: "%.1f", Double(store.stockSticks) / 20)) 包")
                             .font(.subheadline).foregroundStyle(Theme.sub)
+                        Spacer()
+                        if let days = store.daysLeft(stock: store.stockSticks, rate: store.dailyAverage7) {
+                            Text("还能抽约 \(days) 天")
+                                .font(.subheadline.weight(.semibold)).foregroundStyle(Theme.gold)
+                        }
+                    }
+                    if let avg = store.dailyAverage7, let out = store.stockRunOutDate {
+                        Text("按最近 7 天平均 \(String(format: "%.1f", avg)) 根/天 · 预计 \(out.formatted(.dateTime.month().day())) 用完")
+                            .font(.caption).foregroundStyle(Theme.sub)
+                    } else {
+                        Text("暂无足够数据预测还能抽几天")
+                            .font(.caption).foregroundStyle(Theme.sub)
+                    }
+                    Divider().overlay(Theme.cardStroke)
+                    ForEach(rows, id: \.self) { f in
+                        flavorRow(f)
                     }
                     HStack(spacing: 10) {
-                        Button("+1根") { store.stockSticks += 1 }
+                        Button("+1根") { store.addStock(1, to: target) }
                             .frame(maxWidth: .infinity).padding(.vertical, 10)
                             .background(Color.black.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
                             .foregroundStyle(Theme.text)
                         ForEach([1, 5, 10], id: \.self) { packs in
-                            Button("+\(packs)包") { store.stockSticks += packs * 20 }
+                            Button("+\(packs)包") { store.addStock(packs * 20, to: target) }
                                 .frame(maxWidth: .infinity).padding(.vertical, 10)
                                 .background(Color.black.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
                                 .foregroundStyle(Theme.text)
                         }
-                        Button("设置") { input = "\(store.stockSticks)"; editing.toggle() }
+                        Button("设置") { input = "\(store.stock(of: target))"; editing.toggle() }
                             .frame(maxWidth: .infinity).padding(.vertical, 10)
                             .background(Theme.gold.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
                             .foregroundStyle(Theme.gold)
                     }
                     if editing {
                         HStack(spacing: 10) {
-                            TextField("库存根数", text: $input)
+                            TextField("\(target) 库存根数", text: $input)
                                 .keyboardType(.numberPad).textFieldStyle(.roundedBorder)
                             Button("保存") {
-                                if let v = Int(input), v >= 0 { store.stockSticks = v }
+                                if let v = Int(input), v >= 0 { store.setStock(v, for: target) }
                                 editing = false
                             }.fontWeight(.semibold)
                         }
                     }
-                    Text("每抽一根自动扣库存，剩2包提醒补货")
+                    Text("点选口味后补货到该口味；每抽一根扣当前口味库存，单口味低于 30 根提醒")
                         .font(.caption).foregroundStyle(Theme.sub)
                 }
             }
         }
+        .onAppear { if selectedFlavor.isEmpty { selectedFlavor = store.flavor } }
+    }
+
+    func flavorRow(_ f: String) -> some View {
+        let sticks = store.stock(of: f)
+        let low = sticks < 30
+        return Button { selectedFlavor = f } label: {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 6) {
+                    Text(f).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text)
+                    if f == store.flavor {
+                        Text("当前").font(.caption2.weight(.semibold)).foregroundStyle(.white)
+                            .padding(.horizontal, 6).padding(.vertical, 2)
+                            .background(Theme.gold, in: Capsule())
+                    }
+                    Spacer()
+                    Text("\(sticks) 根").font(.subheadline).monospacedDigit().foregroundStyle(Theme.text)
+                    if let days = store.daysLeft(stock: sticks, rate: store.flavorDailyRate(f)) {
+                        Text("· 约 \(days) 天").font(.subheadline).foregroundStyle(Theme.sub)
+                    }
+                }
+                GeometryReader { geo in
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(Color.black.opacity(0.08))
+                        Capsule().fill(low ? warn : Theme.gold)
+                            .frame(width: geo.size.width * CGFloat(sticks) / CGFloat(max(store.stockSticks, 1)))
+                    }
+                }.frame(height: 6)
+                if low {
+                    Text("低于 30 根，记得补货").font(.caption).foregroundStyle(warn)
+                }
+            }
+            .padding(10)
+            .background(target == f ? Theme.gold.opacity(0.08) : Color.clear,
+                        in: RoundedRectangle(cornerRadius: 12))
+            .overlay(RoundedRectangle(cornerRadius: 12)
+                .stroke(target == f ? Theme.gold.opacity(0.5) : Color.clear, lineWidth: 1))
+        }
+        .buttonStyle(.plain)
     }
 }
 
@@ -1453,6 +1618,10 @@ struct DataView: View {
     @State private var showGoalMenu = false
     @State private var newFlavor = ""
     @State private var addingFlavor = false
+    @State private var renamingFlavor: String?
+    @State private var renameText = ""
+    @State private var deletingFlavor: String?
+    @State private var flavorMsg: String?
     @State private var showImporter = false
     @State private var importMsg: String?
 
@@ -1619,8 +1788,11 @@ struct DataView: View {
     var flavorCard: some View {
         Card {
             VStack(alignment: .leading, spacing: 12) {
-                Text("当前口味").font(.footnote).foregroundStyle(Theme.sub)
-                FlowChips(items: store.flavors, selected: store.flavor) { store.flavor = $0 }
+                Text("当前口味（长按可改名/删除）").font(.footnote).foregroundStyle(Theme.sub)
+                FlowChips(items: store.flavors, selected: store.flavor,
+                          onTap: { store.flavor = $0 },
+                          onRename: { renamingFlavor = $0; renameText = $0 },
+                          onDelete: { deletingFlavor = $0 })
                 Button("＋ 自定义") { addingFlavor = true }
                     .font(.subheadline).foregroundStyle(Theme.gold)
             }
@@ -1629,17 +1801,47 @@ struct DataView: View {
             TextField("口味名称", text: $newFlavor)
             Button("取消", role: .cancel) {}
             Button("添加") {
-                if !newFlavor.isEmpty, !store.flavors.contains(newFlavor) {
-                    store.flavors.append(newFlavor); store.flavor = newFlavor
+                let name = newFlavor.trimmingCharacters(in: .whitespaces)
+                if !name.isEmpty, !store.flavors.contains(name) {
+                    store.flavors.append(name); store.flavor = name
                 }
                 newFlavor = ""
             }
+        }
+        .alert("重命名口味", isPresented: Binding(get: { renamingFlavor != nil },
+                                                  set: { if !$0 { renamingFlavor = nil } })) {
+            TextField("口味名称", text: $renameText)
+            Button("取消", role: .cancel) { renamingFlavor = nil }
+            Button("保存") {
+                if let old = renamingFlavor, !store.renameFlavor(old, to: renameText) {
+                    flavorMsg = "改名失败：名称为空或与已有口味重名"
+                }
+                renamingFlavor = nil
+            }
+        }
+        .alert("删除口味", isPresented: Binding(get: { deletingFlavor != nil },
+                                                set: { if !$0 { deletingFlavor = nil } })) {
+            Button("取消", role: .cancel) { deletingFlavor = nil }
+            Button("删除", role: .destructive) {
+                if let f = deletingFlavor, !store.deleteFlavor(f) {
+                    flavorMsg = "至少保留一个口味"
+                }
+                deletingFlavor = nil
+            }
+        } message: {
+            Text("删除「\(deletingFlavor ?? "")」后，该口味库存一并移除；历史口味统计保留。")
+        }
+        .alert(flavorMsg ?? "", isPresented: Binding(get: { flavorMsg != nil },
+                                                     set: { if !$0 { flavorMsg = nil } })) {
+            Button("好") { flavorMsg = nil }
         }
     }
 }
 
 struct FlowChips: View {
     let items: [String]; let selected: String; let onTap: (String) -> Void
+    var onRename: ((String) -> Void)? = nil
+    var onDelete: ((String) -> Void)? = nil
     var body: some View {
         HStack(spacing: 8) {
             ForEach(items, id: \.self) { f in
@@ -1647,6 +1849,14 @@ struct FlowChips: View {
                     .padding(.horizontal, 16).padding(.vertical, 8)
                     .background(f == selected ? Theme.gold : Color.black.opacity(0.06), in: Capsule())
                     .foregroundStyle(f == selected ? .white : Theme.text)
+                    .contextMenu {
+                        if let onRename {
+                            Button { onRename(f) } label: { Label("重命名", systemImage: "pencil") }
+                        }
+                        if let onDelete, items.count > 1 {
+                            Button(role: .destructive) { onDelete(f) } label: { Label("删除口味", systemImage: "trash") }
+                        }
+                    }
             }
         }
     }
