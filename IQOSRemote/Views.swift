@@ -1174,17 +1174,24 @@ final class AppStore {
         flavor = name
         dataVersion += 1
     }
-    /// Average sticks/day over the last 30 days; nil when data is too thin
-    /// (fewer than 7 recorded days, or nothing smoked).
-    var dailyAverage30: Double? {
+    /// Sticks smoked in the last 30 days and how many of those days have
+    /// records. When fewer than 30 days are recorded, the recorded-day
+    /// count is the denominator, so a short history still forecasts.
+    var recent30Stats: (total: Int, recordedDays: Int) {
         let counts = dayCounts(); let df = DateFormatter(); df.dateFormat = "yyyy-MM-dd"
         var total = 0, recorded = 0
         for i in 0..<30 {
             let d = Calendar.current.date(byAdding: .day, value: -i, to: Date())!
-            if let c = counts[df.string(from: d)] { total += c; recorded += 1 }
+            if let c = counts[df.string(from: d)], c > 0 { total += c; recorded += 1 }
         }
-        guard recorded >= 7, total > 0 else { return nil }
-        return Double(total) / 30
+        return (total, recorded)
+    }
+    /// Average sticks/day over the last 30 days (per recorded day when
+    /// history is shorter); nil only when nothing was recorded at all.
+    var dailyAverage30: Double? {
+        let s = recent30Stats
+        guard s.recordedDays > 0, s.total > 0 else { return nil }
+        return Double(s.total) / Double(s.recordedDays)
     }
     /// Forecast days the given stock lasts at the given daily rate.
     func daysLeft(stock: Int, rate: Double?) -> Int? {
@@ -1799,7 +1806,7 @@ struct InventoryCard: View {
                         }
                     }
                     if let avg = store.dailyAverage30, let out = store.stockRunOutDate {
-                        Text("按最近 30 天平均 \(String(format: "%.1f", avg)) 根/天 · 预计 \(out.formatted(.dateTime.month().day())) 用完")
+                        Text("按最近 \(min(store.recent30Stats.recordedDays, 30)) 天平均 \(String(format: "%.1f", avg)) 根/天 · 预计 \(out.formatted(.dateTime.month().day())) 用完")
                             .font(.caption).foregroundStyle(Theme.sub)
                     } else {
                         Text("暂无足够数据预测还能抽几天")
