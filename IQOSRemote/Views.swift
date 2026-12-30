@@ -925,6 +925,47 @@ struct IQOSShortcuts: AppShortcutsProvider {
     }
 }
 
+// MARK: - Batch (FIFO) pricing types
+
+/// One inventory batch for a flavour. Smoking consumes oldest batch first;
+/// each batch keeps the price/currency it was added at. `cnyPerStick` is
+/// locked in at batch creation so later rate/price changes never rewrite it.
+struct StockBatch: Codable, Equatable {
+    var sticks: Int
+    var packPrice: Double      // price per pack of 20, in `currency`
+    var currency: String       // CNY / IDR / JPY / KRW / USD
+    var cnyPerStick: Double    // converted at creation
+}
+
+/// Cost of one smoked stick, recorded at smoke time (CNY).
+struct StickCost: Codable, Equatable {
+    var t: Double              // timeIntervalSince1970
+    var flavor: String
+    var cny: Double
+}
+
+struct CurrencyOption: Identifiable {
+    let code: String
+    let symbol: String
+    let rateToCNY: Double      // approximate
+    var id: String { code }
+}
+
+/// Approximate rates to CNY; converted once when a batch is created.
+let kCurrencies: [CurrencyOption] = [
+    CurrencyOption(code: "CNY", symbol: "¥", rateToCNY: 1),
+    CurrencyOption(code: "IDR", symbol: "Rp", rateToCNY: 0.00044),
+    CurrencyOption(code: "JPY", symbol: "JP¥", rateToCNY: 0.046),
+    CurrencyOption(code: "KRW", symbol: "₩", rateToCNY: 0.005),
+    CurrencyOption(code: "USD", symbol: "$", rateToCNY: 7.2),
+]
+func currencyOption(_ code: String) -> CurrencyOption {
+    kCurrencies.first { $0.code == code } ?? kCurrencies[0]
+}
+/// Default price when none was ever set: ¥25/pack.
+let kDefaultPackPriceCNY: Double = 25
+let kDefaultPricePerStick: Double = kDefaultPackPriceCNY / 20   // ¥1.25
+
 // MARK: - AppStore (goal/flavor/cost/name/autolock/widget/liveactivity)
 
 @MainActor
@@ -959,6 +1000,23 @@ final class AppStore {
     var stockSticks: Int { didSet { UserDefaults.standard.set(stockSticks, forKey: "stockSticks") } }
     /// Per-flavour stock; stockSticks is kept as the synced total for compatibility.
     var flavorStock: [String: Int] { didSet { UserDefaults.standard.set(flavorStock, forKey: "flavorStock") } }
+    /// Per-flavour FIFO batch queues (oldest first). Source of truth for stock;
+    /// flavorStock/stockSticks are derived totals. Stored as JSON string so
+    /// backup export (JSONSerialization) stays valid.
+    var flavorBatches: [String: [StockBatch]] { didSet { Self.persistJSON(flavorBatches, key: "flavorBatches") } }
+    /// Per-stick CNY cost recorded at smoke time; history never reprices.
+    var stickCosts: [StickCost] { didSet { Self.persistJSON(stickCosts, key: "stickCostLog") } }
+    static func persistJSON<T: Encodable>(_ value: T, key: String) {
+        if let data = try? JSONEncoder().encode(value),
+           let text = String(data: data, encoding: .utf8) {
+            UserDefaults.standard.set(text, forKey: key)
+        }
+    }
+    static func loadJSON<T: Decodable>(_ type: T.Type, key: String) -> T? {
+        guard let text = UserDefaults.standard.string(forKey: key),
+              let data = text.data(using: .utf8) else { return nil }
+        return try? JSONDecoder().decode(type, from: data)
+    }
     /// Per-flavour 1-5 star ratings; absent key = unrated.
     var flavorRatings: [String: Int] { didSet { UserDefaults.standard.set(flavorRatings, forKey: "flavorRatings") } }
     var savingsName: String { didSet { UserDefaults.standard.set(savingsName, forKey: "savingsName") } }
@@ -976,7 +1034,7 @@ final class AppStore {
         if !localFlavors.contains(localFlavor) { localFlavors.append(localFlavor) }
         flavor = localFlavor
         flavors = localFlavors
-        pricePerStick = d.object(forKey: "pricePerStick") as? Double ?? 1.7
+        pricePerStick = d.object(forKey: "pricePerStick") as? Double ?? kDefaultPricePerStick
         weeklyReport = d.object(forKey: "weeklyReport") as? Bool ?? true
         intervalReminder = d.object(forKey: "intervalReminder") as? Bool ?? true
         savingsName = d.string(forKey: "savingsName") ?? "一双跑鞋"
@@ -997,23 +1055,124 @@ final class AppStore {
             let total = d.object(forKey: "stockSticks") as? Int ?? 0
             localStock = total > 0 ? [localFlavor: total] : [:]
         }
-        flavorStock = localStock
+        // Batch migration: existing counts become one batch per flavour at
+        // the previously set global price, or ¥25/pack if never set.
+        let localBatches: [String: [StockBatch]]
+        if let saved = Self.loadJSON([String: [StockBatch]].self, key: "flavorBatches") {
+            localBatches = saved.mapValues { $0.filter { $0.sticks > 0 } }
+        } else {
+            let perStick = d.object(forKey: "pricePerStick") as? Double ?? kDefaultPricePerStick
+            var migrated: [String: [StockBatch]] = [:]
+            for (f, n) in localStock where n > 0 {
+                migrated[f] = [StockBatch(sticks: n, packPrice: perStick * 20,
+                                          currency: "CNY", cnyPerStick: perStick)]
+            }
+            localBatches = migrated
+        }
+        flavorBatches = localBatches
+        stickCosts = Self.loadJSON([StickCost].self, key: "stickCostLog") ?? []
+        flavorStock = localBatches.mapValues { $0.reduce(0) { $0 + $1.sticks } }
         flavorRatings = (d.dictionary(forKey: "flavorRatings") as? [String: Int] ?? [:])
             .filter { (1...5).contains($0.value) }
-        stockSticks = localStock.values.reduce(0, +)
+        stockSticks = localBatches.values.reduce(0) { $0 + $1.reduce(0) { $0 + $1.sticks } }
         // didSet does not fire in init; persist the migrated state explicitly.
         d.set(flavors, forKey: "flavors")
         d.set(flavorStock, forKey: "flavorStock")
         d.set(stockSticks, forKey: "stockSticks")
+        Self.persistJSON(flavorBatches, key: "flavorBatches")
     }
-    /// Total stock is always the sum of per-flavour stock.
-    private func syncStockTotal() { stockSticks = flavorStock.values.reduce(0, +) }
+    /// Totals are always derived from batch queues.
+    private func syncStockTotal() {
+        flavorStock = flavorBatches.mapValues { $0.reduce(0) { $0 + $1.sticks } }
+        stockSticks = flavorStock.values.reduce(0, +)
+    }
     func stock(of f: String) -> Int { flavorStock[f] ?? 0 }
-    /// Set one flavour's stock; flavours never set stay 0.
-    func setStock(_ value: Int, for f: String) {
-        flavorStock[f] = max(0, value)
+    func batches(of f: String) -> [StockBatch] { flavorBatches[f] ?? [] }
+    /// Set one flavour's total stock with a pack price + currency.
+    /// Increase: added sticks form a NEW batch at the entered price.
+    /// Decrease: trim newest batches first (oldest kept, FIFO intact).
+    /// Unchanged total with a price: reprice the newest batch only.
+    func setStock(_ value: Int, for f: String, packPrice: Double, currency: String) {
+        let target = max(0, value)
+        var queue = batches(of: f)
+        let current = queue.reduce(0) { $0 + $1.sticks }
+        let price = packPrice > 0 ? packPrice : kDefaultPackPriceCNY
+        let cur = packPrice > 0 ? currency : "CNY"
+        let perStick = price * currencyOption(cur).rateToCNY / 20
+        if target > current {
+            queue.append(StockBatch(sticks: target - current, packPrice: price,
+                                    currency: cur, cnyPerStick: perStick))
+        } else if target < current {
+            var excess = current - target
+            while excess > 0, var last = queue.last {
+                let cut = min(last.sticks, excess)
+                last.sticks -= cut
+                excess -= cut
+                if last.sticks > 0 { queue[queue.count - 1] = last } else { queue.removeLast() }
+            }
+        } else if target > 0, packPrice > 0, var last = queue.last {
+            last.packPrice = price
+            last.currency = cur
+            last.cnyPerStick = perStick
+            queue[queue.count - 1] = last
+        }
+        if queue.isEmpty { flavorBatches.removeValue(forKey: f) } else { flavorBatches[f] = queue }
         syncStockTotal()
         dataVersion += 1
+    }
+    /// Consume one stick FIFO from the current flavour and record its cost.
+    /// No stock: fall back to the global/default price (¥25/pack if unset).
+    /// Returns remaining stock of the flavour, or nil if there was none.
+    @discardableResult
+    func consumeStickFIFO() -> Int? {
+        var queue = batches(of: flavor)
+        var cost = pricePerStick
+        var remaining: Int? = nil
+        if !queue.isEmpty {
+            cost = queue[0].cnyPerStick
+            queue[0].sticks -= 1
+            if queue[0].sticks <= 0 { queue.removeFirst() }
+            if queue.isEmpty { flavorBatches.removeValue(forKey: flavor) } else { flavorBatches[flavor] = queue }
+            syncStockTotal()
+            remaining = stock(of: flavor)
+        }
+        stickCosts.append(StickCost(t: Date().timeIntervalSince1970, flavor: flavor, cny: cost))
+        if stickCosts.count > 10000 { stickCosts.removeFirst(stickCosts.count - 10000) }
+        return remaining
+    }
+    /// Spending for `sticks` sticks since `since` (nil = all time):
+    /// recorded per-stick costs where available; the rest (history before
+    /// batch pricing) at the global/default price.
+    func spending(sticks: Int, since: Date?) -> Double {
+        let rec = stickCosts.filter { since == nil || $0.t >= since!.timeIntervalSince1970 }
+        let recorded = rec.reduce(0) { $0 + $1.cny }
+        let unrecorded = max(0, sticks - rec.count)
+        return recorded + Double(unrecorded) * pricePerStick
+    }
+    var todaySpending: Double { spending(sticks: todayCount(), since: Calendar.current.startOfDay(for: Date())) }
+    var weekSpending: Double {
+        let start = Calendar.current.date(byAdding: .day, value: -6, to: Calendar.current.startOfDay(for: Date()))!
+        return spending(sticks: sum(days: 7), since: start)
+    }
+    var monthSpending: Double {
+        let start = Calendar.current.date(from: Calendar.current.dateComponents([.year, .month], from: Date()))!
+        return spending(sticks: monthCount(), since: start)
+    }
+    func spending(onDay day: String, sticks: Int) -> Double {
+        let df = DateFormatter(); df.dateFormat = "yyyy-MM-dd"
+        guard let date = df.date(from: day) else { return Double(sticks) * pricePerStick }
+        let start = Calendar.current.startOfDay(for: date)
+        let end = Calendar.current.date(byAdding: .day, value: 1, to: start)!
+        let rec = stickCosts.filter { $0.t >= start.timeIntervalSince1970 && $0.t < end.timeIntervalSince1970 }
+        return rec.reduce(0) { $0 + $1.cny } + Double(max(0, sticks - rec.count)) * pricePerStick
+    }
+    /// e.g. "40支 · Rp32,000/包 ≈ ¥14.1/包 · ¥0.70/支"
+    func batchText(_ b: StockBatch) -> String {
+        let nf = NumberFormatter()
+        nf.numberStyle = .decimal
+        nf.maximumFractionDigits = (b.currency == "CNY" || b.currency == "USD") ? 2 : 0
+        let price = nf.string(from: NSNumber(value: b.packPrice)) ?? "\(Int(b.packPrice))"
+        return "\(b.sticks)支 · \(currencyOption(b.currency).symbol)\(price)/包 ≈ ¥\(String(format: "%.1f", b.cnyPerStick * 20))/包 · ¥\(String(format: "%.2f", b.cnyPerStick))/支"
     }
     func addFlavor(_ name: String) {
         guard !name.isEmpty, !flavors.contains(name) else { return }
@@ -1058,9 +1217,10 @@ final class AppStore {
               let idx = flavors.firstIndex(of: old) else { return false }
         flavors[idx] = new
         if flavor == old { flavor = new }
-        if let v = flavorStock.removeValue(forKey: old) {
-            flavorStock[new] = stock(of: new) + v
+        if let queue = flavorBatches.removeValue(forKey: old) {
+            flavorBatches[new] = batches(of: new) + queue
         }
+        stickCosts = stickCosts.map { $0.flavor == old ? StickCost(t: $0.t, flavor: new, cny: $0.cny) : $0 }
         var fl = UserDefaults.standard.dictionary(forKey: "flavorLog") as? [String: [String: Int]] ?? [:]
         for day in fl.keys {
             if let c = fl[day]?.removeValue(forKey: old) {
@@ -1069,10 +1229,6 @@ final class AppStore {
         }
         UserDefaults.standard.set(fl, forKey: "flavorLog")
         if let r = flavorRatings.removeValue(forKey: old) { flavorRatings[new] = r }
-        flavorRatings = (UserDefaults.standard.dictionary(forKey: "flavorRatings") as? [String: Int] ?? [:])
-            .filter { (1...5).contains($0.value) }
-        flavorRatings = (UserDefaults.standard.dictionary(forKey: "flavorRatings") as? [String: Int] ?? [:])
-            .filter { (1...5).contains($0.value) }
         syncStockTotal()
         dataVersion += 1
         return true
@@ -1083,7 +1239,7 @@ final class AppStore {
     func deleteFlavor(_ f: String) -> Bool {
         guard flavors.count > 1, flavors.contains(f) else { return false }
         flavors.removeAll { $0 == f }
-        flavorStock.removeValue(forKey: f)
+        flavorBatches.removeValue(forKey: f)
         flavorRatings.removeValue(forKey: f)
         if flavor == f { flavor = flavors.first ?? "淡薄荷" }
         syncStockTotal()
@@ -1181,7 +1337,7 @@ final class AppStore {
         return url
     }
     func exportBackup() -> URL {
-        let keys = ["dayCount","stickLog","flavorLog","badgeDates","knownBadges","dailyGoal","flavor","flavors","pricePerStick","customName","autoLock","intervalLock","intervalLockBase","intervalLockCap","savingsAmount","stockSticks","flavorStock","flavorRatings","stickPlaces","placeLabels"]
+        let keys = ["dayCount","stickLog","flavorLog","badgeDates","knownBadges","dailyGoal","flavor","flavors","pricePerStick","customName","autoLock","intervalLock","intervalLockBase","intervalLockCap","savingsAmount","stockSticks","flavorStock","flavorBatches","stickCostLog","flavorRatings","stickPlaces","placeLabels"]
         var dict: [String: Any] = [:]
         for k in keys { if let v = UserDefaults.standard.object(forKey: k) { dict[k] = v } }
         let data = (try? JSONSerialization.data(withJSONObject: dict, options: [.prettyPrinted])) ?? Data()
@@ -1200,12 +1356,27 @@ final class AppStore {
         flavors = UserDefaults.standard.stringArray(forKey: "flavors") ?? flavors
         if flavors.isEmpty { flavors = ["淡薄荷"] }
         if !flavors.contains(flavor) { flavors.append(flavor) }
-        if let saved = UserDefaults.standard.dictionary(forKey: "flavorStock") as? [String: Int] {
-            flavorStock = saved
+        pricePerStick = dict["pricePerStick"] as? Double ?? kDefaultPricePerStick
+        if dict["flavorBatches"] != nil,
+           let saved = Self.loadJSON([String: [StockBatch]].self, key: "flavorBatches") {
+            flavorBatches = saved.mapValues { $0.filter { $0.sticks > 0 } }
         } else {
-            let total = UserDefaults.standard.object(forKey: "stockSticks") as? Int ?? 0
-            flavorStock = total > 0 ? [flavor: total] : [:]
+            // Old backup without batches: migrate counts at global/default price.
+            var counts: [String: Int] = [:]
+            if let saved = dict["flavorStock"] as? [String: Int] {
+                counts = saved
+            } else {
+                let total = dict["stockSticks"] as? Int ?? 0
+                counts = total > 0 ? [flavor: total] : [:]
+            }
+            var migrated: [String: [StockBatch]] = [:]
+            for (f, n) in counts where n > 0 {
+                migrated[f] = [StockBatch(sticks: n, packPrice: pricePerStick * 20,
+                                          currency: "CNY", cnyPerStick: pricePerStick)]
+            }
+            flavorBatches = migrated
         }
+        stickCosts = dict["stickCostLog"] != nil ? (Self.loadJSON([StickCost].self, key: "stickCostLog") ?? []) : []
         flavorRatings = (UserDefaults.standard.dictionary(forKey: "flavorRatings") as? [String: Int] ?? [:])
             .filter { (1...5).contains($0.value) }
         syncStockTotal()
@@ -1321,10 +1492,8 @@ final class AppStore {
         UserDefaults.standard.set(counts, forKey: "dayCount")
         LocationSaver.recordStickPlace()
         dataVersion += 1
-        if stock(of: flavor) > 0 {
-            flavorStock[flavor] = stock(of: flavor) - 1
-            syncStockTotal()
-            if stock(of: flavor) == 29 { notify(title: "库存提醒", body: "\(flavor) 只剩 29 根，记得补货") }
+        if let remaining = consumeStickFIFO() {
+            if remaining == 29 { notify(title: "库存提醒", body: "\(flavor) 只剩 29 根，记得补货") }
             if stockSticks == 40 { notify(title: "库存提醒", body: "总库存只剩 2 包了，记得补货") }
             if stockSticks == 0 { notify(title: "库存提醒", body: "库存用完了") }
         }
@@ -1377,7 +1546,7 @@ final class AppStore {
             Badge(id: "best", emoji: "🏆", name: "单日最少", desc: "纪录\(best == 99 ? 0 : best)根", colors: [Color(red:0.788,green:0.659,blue:0.416), Color(red:0.690,green:0.553,blue:0.310)], unlocked: best <= goal, progress: "达标一天解锁", mark: "6", hexagon: false),
             Badge(id: "drop", emoji: "🌱", name: "周降20%", desc: "越抽越少", colors: [Color(red:0.561,green:0.663,blue:0.596), Color(red:0.435,green:0.541,blue:0.478)], unlocked: lastWeek > 0 && Double(thisWeek) <= Double(lastWeek) * 0.8, progress: "本周\(thisWeek)/上周\(lastWeek)", mark: "20%", hexagon: true),
             Badge(id: "streak7", emoji: "🌙", name: "七日克制", desc: "连续7天达标", colors: [Color(red:0.494,green:0.576,blue:0.659), Color(red:0.373,green:0.463,blue:0.557)], unlocked: streak >= 7, progress: "还差\(max(0,7-streak))天", mark: "7", hexagon: true),
-            Badge(id: "pig", emoji: "¥", name: "花费可控", desc: "本月花费达标", colors: [Color(red:0.761,green:0.604,blue:0.604), Color(red:0.659,green:0.482,blue:0.490)], unlocked: Double(monthCount()) * pricePerStick <= savingsAmount, progress: "本月¥\(Int(Double(monthCount()) * pricePerStick))", mark: "¥", hexagon: false),
+            Badge(id: "pig", emoji: "¥", name: "花费可控", desc: "本月花费达标", colors: [Color(red:0.761,green:0.604,blue:0.604), Color(red:0.659,green:0.482,blue:0.490)], unlocked: monthSpending <= savingsAmount, progress: "本月¥\(Int(monthSpending))", mark: "¥", hexagon: false),
             Badge(id: "gap", emoji: "⏰", name: "间隔大师", desc: "单次间隔4h", colors: [Color(red:0.498,green:0.639,blue:0.627), Color(red:0.369,green:0.522,blue:0.502)], unlocked: maxGap >= 14400, progress: "最长\(String(format: "%.1f", maxGap/3600))h", mark: "4h", hexagon: true),
             Badge(id: "owl", emoji: "🦉", name: "早睡鸟", desc: "22点后不抽×7", colors: [Color(red:0.608,green:0.557,blue:0.651), Color(red:0.490,green:0.435,blue:0.541)], unlocked: lateFree, progress: "坚持一周", mark: "22", hexagon: false),
             Badge(id: "shoe", emoji: "14", name: "两周克制", desc: "连续14天达标", colors: [Color(red:0.710,green:0.604,blue:0.478), Color(red:0.588,green:0.478,blue:0.361)], unlocked: streak >= 14, progress: "还差\(max(0,14-streak))天", mark: "14", hexagon: true),
@@ -1592,12 +1761,11 @@ struct TodaySticksCard: View {
 
 struct InventoryCard: View {
     @State private var store = AppStore.shared
-    @State private var editingFlavor: String?
-    @State private var input = ""
+    @State private var editing: StockEditTarget?
     private let warn = Color(red: 0.96, green: 0.62, blue: 0.04)
 
     private var rows: [String] {
-        store.flavors + store.flavorStock.keys.filter { !store.flavors.contains($0) }.sorted()
+        store.flavors + store.flavorBatches.keys.filter { !store.flavors.contains($0) }.sorted()
     }
 
     var body: some View {
@@ -1627,22 +1795,20 @@ struct InventoryCard: View {
                     ForEach(rows, id: \.self) { f in
                         flavorRow(f)
                     }
-                    Text("总库存为各口味之和；每抽一根扣当前口味库存")
+                    Text("总库存为各口味之和；每抽一根按先进先出扣当前口味最旧批次")
                         .font(.caption).foregroundStyle(Theme.sub)
                 }
             }
         }
-        .alert("\(editingFlavor ?? "") 库存根数", isPresented: Binding(
-            get: { editingFlavor != nil },
-            set: { if !$0 { editingFlavor = nil } })) {
-            TextField("根数", text: $input).keyboardType(.numberPad)
-            Button("取消", role: .cancel) { editingFlavor = nil }
-            Button("保存") {
-                if let f = editingFlavor, let v = Int(input), v >= 0 {
-                    store.setStock(v, for: f)
-                }
-                editingFlavor = nil
+        .sheet(item: $editing) { target in
+            StockEditSheet(flavor: target.flavor,
+                           sticks: store.stock(of: target.flavor),
+                           packPrice: store.batches(of: target.flavor).last?.packPrice
+                               ?? store.pricePerStick * 20,
+                           currency: store.batches(of: target.flavor).last?.currency ?? "CNY") { sticks, price, currency in
+                store.setStock(sticks, for: target.flavor, packPrice: price, currency: currency)
             }
+            .presentationDetents([.medium])
         }
     }
 
@@ -1662,10 +1828,7 @@ struct InventoryCard: View {
                 if let days = store.daysLeft(stock: sticks, rate: store.flavorDailyRate(f)) {
                     Text("· 约 \(days) 天").font(.subheadline).foregroundStyle(Theme.sub)
                 }
-                Button("设置") {
-                    input = "\(sticks)"
-                    editingFlavor = f
-                }
+                Button("设置") { editing = StockEditTarget(flavor: f) }
                 .font(.subheadline).foregroundStyle(Theme.gold)
                 .padding(.horizontal, 12).padding(.vertical, 6)
                 .overlay(RoundedRectangle(cornerRadius: 10)
@@ -1679,6 +1842,10 @@ struct InventoryCard: View {
                         .frame(width: geo.size.width * CGFloat(sticks) / CGFloat(max(store.stockSticks, 1)))
                 }
             }.frame(height: 6)
+            if !store.batches(of: f).isEmpty {
+                Text(store.batches(of: f).map { store.batchText($0) }.joined(separator: " → "))
+                    .font(.caption).foregroundStyle(Theme.sub)
+            }
             if low {
                 Text("低于 30 根，记得补货").font(.caption).foregroundStyle(warn)
             }
@@ -1687,6 +1854,79 @@ struct InventoryCard: View {
     }
 }
 
+
+struct StockEditTarget: Identifiable {
+    let flavor: String
+    var id: String { flavor }
+}
+
+/// 设置库存 sheet: stock count + pack price + currency, live CNY hint.
+/// Increase = new FIFO batch at this price; decrease trims newest first;
+/// unchanged total reprices the newest batch.
+struct StockEditSheet: View {
+    let flavor: String
+    let onSave: (Int, Double, String) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var sticksText: String
+    @State private var priceText: String
+    @State private var currency: String
+
+    init(flavor: String, sticks: Int, packPrice: Double, currency: String,
+         onSave: @escaping (Int, Double, String) -> Void) {
+        self.flavor = flavor
+        self.onSave = onSave
+        _sticksText = State(initialValue: "\(sticks)")
+        _priceText = State(initialValue: packPrice == packPrice.rounded()
+            ? "\(Int(packPrice))" : String(format: "%.2f", packPrice))
+        _currency = State(initialValue: currency)
+    }
+    private var price: Double { Double(priceText.replacingOccurrences(of: ",", with: "")) ?? 0 }
+    private var cnyPack: Double { price * currencyOption(currency).rateToCNY }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("库存根数") {
+                    TextField("根数", text: $sticksText).keyboardType(.numberPad)
+                }
+                Section("价格（每包 20 支）") {
+                    HStack(spacing: 12) {
+                        TextField("金额", text: $priceText).keyboardType(.decimalPad)
+                        Picker("货币", selection: $currency) {
+                            ForEach(kCurrencies) { c in Text(c.code).tag(c.code) }
+                        }
+                        .pickerStyle(.menu)
+                        .labelsHidden()
+                    }
+                    if price > 0 {
+                        Text("≈ ¥\(String(format: "%.1f", cnyPack))/包 · ¥\(String(format: "%.2f", cnyPack / 20))/支（汇率近似，保存时锁定）")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                Section {
+                    Text("增加的根数按这个价格记为新一批，抽的时候先扣旧批次（先进先出）；减少时先减最新批次；根数不变只改最新批次价格。")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            .navigationTitle("设置\(flavor)")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("保存") {
+                        if let v = Int(sticksText), v >= 0 {
+                            onSave(v, price, currency)
+                        }
+                        dismiss()
+                    }
+                    .disabled((Int(sticksText) ?? -1) < 0)
+                }
+            }
+        }
+    }
+}
 
 struct FlavorRankingCard: View {
     @State private var store = AppStore.shared
@@ -1773,7 +2013,7 @@ struct DataView: View {
                                 NavigationLink { SummaryDetailView(kind: .total) } label: { summaryRow("累计汇总", "\(m.puffCount ?? 0)根") }
                                 Divider().overlay(Theme.cardStroke)
                                 NavigationLink { CostView() } label: {
-                                    summaryRow("花费统计", "本月 ¥\(String(format: "%.0f", Double(store.monthCount()) * store.pricePerStick))")
+                                    summaryRow("花费统计", "本月 ¥\(String(format: "%.0f", store.monthSpending))")
                                 }
                             }
                         }
@@ -1997,33 +2237,34 @@ struct CostView: View {
     @State private var amount = ""
     @State private var unitPack = true
 
-    func money(_ sticks: Int) -> String { String(format: "¥%.1f", Double(sticks) * store.pricePerStick) }
+    func money(_ amount: Double) -> String { String(format: "¥%.1f", amount) }
 
     var body: some View {
         ScrollView {
             VStack(spacing: 18) {
                 Card {
                     VStack(spacing: 0) {
-                        row("今日", money(store.todayCount()))
+                        row("今日", money(store.todaySpending))
                         Divider().overlay(Theme.cardStroke)
-                        row("本周", money(store.sum(days: 7)))
+                        row("本周", money(store.weekSpending))
                         Divider().overlay(Theme.cardStroke)
-                        row("本月", money(store.monthCount()))
+                        row("本月", money(store.monthSpending))
                         Divider().overlay(Theme.cardStroke)
                         HStack {
                             Text("总花费").fontWeight(.semibold).foregroundStyle(Theme.text)
                             Spacer()
-                            Text(money(m.puffCount ?? 0)).fontWeight(.semibold).foregroundStyle(Theme.text)
-                            Button("设置烟弹价格") {
+                            Text(money(store.spending(sticks: m.puffCount ?? 0, since: nil))).fontWeight(.semibold).foregroundStyle(Theme.text)
+                            Button("设置默认价格") {
                                 withAnimation(.spring(duration: 0.35)) { showPrice.toggle() }
                             }.font(.subheadline).foregroundStyle(Theme.gold)
                         }.padding(.vertical, 12)
                     }
                 }
+                flavorPriceCard
                 if showPrice {
                     Card {
                         VStack(alignment: .leading, spacing: 14) {
-                            Text("设置烟弹价格").font(.footnote).foregroundStyle(Theme.sub)
+                            Text("设置默认价格（无批次/历史记录时用，默认 ¥25/包）").font(.footnote).foregroundStyle(Theme.sub)
                             HStack(spacing: 12) {
                                 HStack {
                                     TextField("金额", text: $amount)
@@ -2073,6 +2314,30 @@ struct CostView: View {
         .navigationTitle("花费统计")
     }
 
+    /// Per-flavour FIFO batches with their locked-in prices.
+    var flavorPriceCard: some View {
+        let names = store.flavors + store.flavorBatches.keys.filter { !store.flavors.contains($0) }.sorted()
+        return Card {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("按口味价格").font(.headline).foregroundStyle(Theme.text)
+                ForEach(names, id: \.self) { f in
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(f).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text)
+                        if store.batches(of: f).isEmpty {
+                            Text("无库存批次 · 按默认 ¥25/包").font(.caption).foregroundStyle(Theme.sub)
+                        } else {
+                            ForEach(Array(store.batches(of: f).enumerated()), id: \.offset) { idx, b in
+                                Text("第\(idx + 1)批 \(store.batchText(b))")
+                                    .font(.caption).foregroundStyle(Theme.sub)
+                            }
+                        }
+                    }
+                }
+                Text("抽的时候先扣第 1 批，花费按该批价格记；汇率近似，建批时换算锁定")
+                    .font(.caption).foregroundStyle(Theme.sub)
+            }
+        }
+    }
     func flavorCard(days: Int?) -> some View {
         let items = store.flavorSummary(days: days)
         let total = max(items.reduce(0) { $0 + $1.1 }, 1)
@@ -2144,7 +2409,7 @@ struct SpendingCard: View {
     @State private var store = AppStore.shared
     @State private var editing = false
     @State private var amount = ""
-    func spend(_ sticks: Int) -> Double { Double(sticks) * store.pricePerStick }
+    var monthSpend: Double { store.monthSpending }
     var body: some View {
         Card {
             VStack(alignment: .leading, spacing: 10) {
@@ -2157,18 +2422,18 @@ struct SpendingCard: View {
                     }.font(.caption)
                 }
                 HStack {
-                    Text("本月已花 ¥\(String(format: "%.1f", spend(store.monthCount())))").foregroundStyle(Theme.text)
+                    Text("本月已花 ¥\(String(format: "%.1f", monthSpend))").foregroundStyle(Theme.text)
                     Spacer()
                     Text("预算 ¥\(Int(store.savingsAmount))").foregroundStyle(Theme.sub)
                 }.font(.subheadline)
-                ProgressView(value: min(1, spend(store.monthCount()) / max(1, store.savingsAmount)))
-                    .tint(spend(store.monthCount()) > store.savingsAmount ? Color(red: 0.66, green: 0.44, blue: 0.33) : Theme.gold)
+                ProgressView(value: min(1, monthSpend / max(1, store.savingsAmount)))
+                    .tint(monthSpend > store.savingsAmount ? Color(red: 0.66, green: 0.44, blue: 0.33) : Theme.gold)
                 HStack {
-                    Text("今日 ¥\(String(format: "%.1f", spend(store.todayCount())))")
+                    Text("今日 ¥\(String(format: "%.1f", store.todaySpending))")
                     Spacer()
-                    Text("本周 ¥\(String(format: "%.1f", spend(store.sum(days: 7))))")
+                    Text("本周 ¥\(String(format: "%.1f", store.weekSpending))")
                     Spacer()
-                    Text("剩余 ¥\(Int(max(0, store.savingsAmount - spend(store.monthCount()))))")
+                    Text("剩余 ¥\(Int(max(0, store.savingsAmount - monthSpend)))")
                 }.font(.caption).foregroundStyle(Theme.sub)
                 if editing {
                     TextField("月预算金额¥", text: $amount).keyboardType(.numberPad).textFieldStyle(.roundedBorder)
@@ -2221,8 +2486,8 @@ struct ShareCardView: View {
             Text(annual ? "年度报告" : "今日战绩").foregroundStyle(.secondary)
             if annual {
                 Text("\(store.dayCounts().values.reduce(0, +))").font(.system(size: 56, weight: .bold))
-                Text("全年总根数 · 总花费 ¥\(Int(Double(store.dayCounts().values.reduce(0, +)) * store.pricePerStick))")
-                Text("本月花费 ¥\(Int(Double(store.monthCount()) * store.pricePerStick))")
+                Text("全年总根数 · 总花费 ¥\(Int(store.spending(sticks: store.dayCounts().values.reduce(0, +), since: nil)))")
+                Text("本月花费 ¥\(Int(store.monthSpending))")
                 let rows = store.annualFlavorRows
                 if !rows.isEmpty {
                     VStack(spacing: 8) {
@@ -2244,7 +2509,7 @@ struct ShareCardView: View {
                 }
             } else {
                 Text("\(store.todayCount()) / \(store.goal)根").font(.system(size: 44, weight: .bold))
-                Text("本周 \(store.sum(days: 7))根 · 本周花费 ¥\(Int(Double(store.sum(days: 7)) * store.pricePerStick))")
+                Text("本周 \(store.sum(days: 7))根 · 本周花费 ¥\(Int(store.weekSpending))")
             }
             HStack(spacing: 8) {
                 ForEach(store.badges().filter { $0.unlocked }) { b in
@@ -2442,7 +2707,7 @@ struct SummaryDetailView: View {
                     Divider().overlay(Theme.cardStroke)
                     row("日均", String(format: "%.1f根", Double(counts.reduce(0,+)) / 7))
                     Divider().overlay(Theme.cardStroke)
-                    row("本周花费", "¥\(Int(Double(counts.reduce(0,+)) * store.pricePerStick))")
+                    row("本周花费", "¥\(Int(store.weekSpending))")
                     Divider().overlay(Theme.cardStroke)
                     row("达标天数", "\(counts.filter { $0 <= store.goal }.count)/7天")
                 }
@@ -2486,7 +2751,7 @@ struct SummaryDetailView: View {
                     }
                     if let selectedDay {
                         let c = store.dayCounts()[selectedDay] ?? 0
-                        Text("\(selectedDay)：\(c)根 · 花费 ¥\(String(format: "%.1f", Double(c) * store.pricePerStick))\(c <= store.goal ? " · 达标" : " · 超标")")
+                        Text("\(selectedDay)：\(c)根 · 花费 ¥\(String(format: "%.1f", store.spending(onDay: selectedDay, sticks: c)))\(c <= store.goal ? " · 达标" : " · 超标")")
                             .font(.subheadline).foregroundStyle(Theme.text)
                     }
                 }
@@ -2495,7 +2760,7 @@ struct SummaryDetailView: View {
                 VStack(spacing: 0) {
                     row("本月总根数", "\(store.monthCount())根")
                     Divider().overlay(Theme.cardStroke)
-                    row("本月花费", "¥\(Int(Double(store.monthCount()) * store.pricePerStick))")
+                    row("本月花费", "¥\(Int(store.monthSpending))")
                     Divider().overlay(Theme.cardStroke)
                     row("月预算", "¥\(Int(store.savingsAmount))")
                 }
@@ -2520,7 +2785,7 @@ struct SummaryDetailView: View {
                 Divider().overlay(Theme.cardStroke)
                 row("单日最低", "\(counts.values.min() ?? 0)根")
                 Divider().overlay(Theme.cardStroke)
-                row("记录总花费", "¥\(Int(Double(recorded) * store.pricePerStick))")
+                row("记录总花费", "¥\(Int(store.spending(sticks: recorded, since: nil)))")
             }
         }
     }
