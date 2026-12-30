@@ -1817,24 +1817,30 @@ struct InventoryCard: View {
         return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
                 Text(f).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text)
+                    .lineLimit(1).minimumScaleFactor(0.8)
                 if f == store.flavor {
                     Text("当前").font(.caption2.weight(.semibold)).foregroundStyle(.white)
+                        .lineLimit(1).fixedSize(horizontal: true, vertical: false)
                         .padding(.horizontal, 6).padding(.vertical, 2)
                         .background(Theme.gold, in: Capsule())
                 }
-                Spacer()
+                Spacer(minLength: 4)
                 Text("\(sticks) 根").font(.subheadline).monospacedDigit().foregroundStyle(Theme.text)
+                    .lineLimit(1).minimumScaleFactor(0.8)
                 if let days = store.daysLeft(stock: sticks, rate: store.flavorDailyRate(f)) {
                     Text("· 约 \(days) 天").font(.subheadline).foregroundStyle(Theme.sub)
+                        .lineLimit(1).minimumScaleFactor(0.8)
                 }
                 Button("设置") { editing = StockEditTarget(flavor: f, adding: false) }
                 .font(.subheadline).foregroundStyle(Theme.gold)
+                .lineLimit(1).fixedSize(horizontal: true, vertical: false)
                 .padding(.horizontal, 12).padding(.vertical, 6)
                 .overlay(RoundedRectangle(cornerRadius: 10)
                     .stroke(Theme.gold.opacity(0.45), lineWidth: 1))
                 .buttonStyle(.plain)
                 Button("加库存") { editing = StockEditTarget(flavor: f, adding: true) }
                 .font(.subheadline.weight(.semibold)).foregroundStyle(.white)
+                .lineLimit(1).fixedSize(horizontal: true, vertical: false)
                 .padding(.horizontal, 12).padding(.vertical, 6)
                 .background(Theme.gold, in: RoundedRectangle(cornerRadius: 10))
                 .buttonStyle(.plain)
