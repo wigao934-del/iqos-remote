@@ -3,6 +3,7 @@
 import SwiftUI
 import UserNotifications
 import CoreLocation
+import HealthKit
 import AppIntents
 import WidgetKit
 import CryptoKit
@@ -853,13 +854,34 @@ enum Notifier {
 final class LocationSaver: NSObject, CLLocationManagerDelegate {
     static let shared = LocationSaver()
     let mgr = CLLocationManager()
+    private var pendingStickPlace = false
     static func save() {
         shared.mgr.delegate = shared
         shared.mgr.requestWhenInUseAuthorization()
         shared.mgr.requestLocation()
     }
+    /// Record where a stick was smoked, for the frequent-places card.
+    /// Only when location permission was already granted; never prompts.
+    /// Throttled so catch-up bursts record at most one place per minute.
+    static func recordStickPlace() {
+        let status = shared.mgr.authorizationStatus
+        guard status == .authorizedWhenInUse || status == .authorizedAlways else { return }
+        let last = UserDefaults.standard.double(forKey: "lastStickPlaceAt")
+        guard Date().timeIntervalSince1970 - last > 60 else { return }
+        UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: "lastStickPlaceAt")
+        shared.mgr.delegate = shared
+        shared.pendingStickPlace = true
+        shared.mgr.requestLocation()
+    }
     func locationManager(_ m: CLLocationManager, didUpdateLocations locs: [CLLocation]) {
         guard let l = locs.first else { return }
+        if pendingStickPlace {
+            pendingStickPlace = false
+            var places = UserDefaults.standard.array(forKey: "stickPlaces") as? [[Double]] ?? []
+            places.append([l.coordinate.latitude, l.coordinate.longitude, Date().timeIntervalSince1970])
+            if places.count > 5000 { places.removeFirst(places.count - 5000) }
+            UserDefaults.standard.set(places, forKey: "stickPlaces")
+        }
         CLGeocoder().reverseGeocodeLocation(l) { places, _ in
             if let p = places?.first {
                 let name = [p.locality, p.subLocality, p.name].compactMap { $0 }.joined(separator: " ")
@@ -867,7 +889,7 @@ final class LocationSaver: NSObject, CLLocationManagerDelegate {
             }
         }
     }
-    func locationManager(_ m: CLLocationManager, didFailWithError e: Error) {}
+    func locationManager(_ m: CLLocationManager, didFailWithError e: Error) { pendingStickPlace = false }
 }
 
 
@@ -1038,6 +1060,8 @@ final class AppStore {
         if let r = flavorRatings.removeValue(forKey: old) { flavorRatings[new] = r }
         flavorRatings = (UserDefaults.standard.dictionary(forKey: "flavorRatings") as? [String: Int] ?? [:])
             .filter { (1...5).contains($0.value) }
+        flavorRatings = (UserDefaults.standard.dictionary(forKey: "flavorRatings") as? [String: Int] ?? [:])
+            .filter { (1...5).contains($0.value) }
         syncStockTotal()
         dataVersion += 1
         return true
@@ -1070,6 +1094,30 @@ final class AppStore {
         let counts = Dictionary(uniqueKeysWithValues: flavorSummary(days: nil))
         return flavors
             .map { (name: $0, count: counts[$0] ?? 0, rating: flavorRatings[$0]) }
+            .sorted {
+                switch ($0.rating, $1.rating) {
+                case let (a?, b?): return a != b ? a > b : $0.count > $1.count
+                case (_?, nil): return true
+                case (nil, _?): return false
+                case (nil, nil): return $0.count > $1.count
+                }
+            }
+    }
+    /// This calendar year's flavour rows for the annual report:
+    /// rating desc (unrated last), then year count desc.
+    var annualFlavorRows: [(name: String, count: Int, rating: Int?, share: Double)] {
+        let year = String(Calendar.current.component(.year, from: Date()))
+        let fl = UserDefaults.standard.dictionary(forKey: "flavorLog") as? [String: [String: Int]] ?? [:]
+        var counts: [String: Int] = [:]
+        for (day, c) in fl where day.hasPrefix(year) {
+            for (f, n) in c { counts[f, default: 0] += n }
+        }
+        let total = max(counts.values.reduce(0, +), 1)
+        let names = Array(Set(flavors + Array(counts.keys)))
+        return names
+            .map { (name: $0, count: counts[$0] ?? 0, rating: flavorRatings[$0],
+                    share: Double(counts[$0] ?? 0) / Double(total)) }
+            .filter { $0.count > 0 || $0.rating != nil }
             .sorted {
                 switch ($0.rating, $1.rating) {
                 case let (a?, b?): return a != b ? a > b : $0.count > $1.count
@@ -1122,7 +1170,7 @@ final class AppStore {
         return url
     }
     func exportBackup() -> URL {
-        let keys = ["dayCount","stickLog","flavorLog","badgeDates","knownBadges","dailyGoal","flavor","flavors","pricePerStick","customName","autoLock","intervalLock","intervalLockBase","intervalLockCap","savingsAmount","stockSticks","flavorStock","flavorRatings"]
+        let keys = ["dayCount","stickLog","flavorLog","badgeDates","knownBadges","dailyGoal","flavor","flavors","pricePerStick","customName","autoLock","intervalLock","intervalLockBase","intervalLockCap","savingsAmount","stockSticks","flavorStock","flavorRatings","stickPlaces","placeLabels"]
         var dict: [String: Any] = [:]
         for k in keys { if let v = UserDefaults.standard.object(forKey: k) { dict[k] = v } }
         let data = (try? JSONSerialization.data(withJSONObject: dict, options: [.prettyPrinted])) ?? Data()
@@ -1258,6 +1306,7 @@ final class AppStore {
         var counts = UserDefaults.standard.dictionary(forKey: "dayCount") as? [String: Int] ?? [:]
         counts[key, default: 0] += 1
         UserDefaults.standard.set(counts, forKey: "dayCount")
+        LocationSaver.recordStickPlace()
         dataVersion += 1
         if stock(of: flavor) > 0 {
             flavorStock[flavor] = stock(of: flavor) - 1
@@ -1741,6 +1790,9 @@ struct DataView: View {
                         TodaySticksCard()
                         flavorCard
                         FlavorRankingCard()
+                        HeartRateCard()
+                        SleepLinkCard()
+                        PlacesCard()
 
                         Card {
                             VStack(spacing: 0) {
@@ -2177,6 +2229,25 @@ struct ShareCardView: View {
                 Text("\(store.dayCounts().values.reduce(0, +))").font(.system(size: 56, weight: .bold))
                 Text("全年总根数 · 总花费 ¥\(Int(Double(store.dayCounts().values.reduce(0, +)) * store.pricePerStick))")
                 Text("本月花费 ¥\(Int(Double(store.monthCount()) * store.pricePerStick))")
+                let rows = store.annualFlavorRows
+                if !rows.isEmpty {
+                    VStack(spacing: 8) {
+                        Text("年度口味排行").font(.headline)
+                        ForEach(Array(rows.enumerated()), id: \.element.name) { idx, row in
+                            HStack(spacing: 8) {
+                                Text(row.rating == nil ? "—" : "\(idx + 1)")
+                                    .fontWeight(.bold).foregroundStyle(Theme.gold).frame(width: 22)
+                                Text(row.name).fontWeight(.semibold)
+                                Spacer()
+                                Text(row.rating.map { String(repeating: "★", count: $0) + String(repeating: "☆", count: 5 - $0) } ?? "未评分")
+                                    .foregroundStyle(Color(red: 0.96, green: 0.62, blue: 0.04)).font(.caption)
+                                Text("\(row.count)根 · \(Int((row.share * 100).rounded()))%")
+                                    .foregroundStyle(.secondary).font(.caption)
+                            }
+                        }
+                    }
+                    .padding(.top, 6)
+                }
             } else {
                 Text("\(store.todayCount()) / \(store.goal)根").font(.system(size: 44, weight: .bold))
                 Text("本周 \(store.sum(days: 7))根 · 本周花费 ¥\(Int(Double(store.sum(days: 7)) * store.pricePerStick))")
@@ -2486,5 +2557,351 @@ struct SummaryDetailView: View {
     func row(_ t: String, _ v: String) -> some View {
         HStack { Text(t).foregroundStyle(Theme.text); Spacer(); Text(v).foregroundStyle(Theme.sub) }
             .padding(.vertical, 10)
+    }
+}
+
+// MARK: - Health link (heart rate + sleep) & frequent places
+
+/// Reads HealthKit heart-rate and sleep samples and relates them to stick
+/// timestamps. Read-only; every failure path lands in an explanatory state.
+@MainActor
+@Observable
+final class HealthLink {
+    static let shared = HealthLink()
+    enum State { case idle, loading, ready, unavailable, denied, noData, notConfigured }
+    var state: State = .idle
+    // Heart rate
+    var hrBefore: Double?
+    var hrAfter: Double?
+    var hrRecovery: Double?
+    var hrCurve: [(minute: Int, bpm: Double)] = []
+    var hrSticksUsed = 0
+    // Sleep
+    var sleepNearAvg: Double?
+    var sleepFarAvg: Double?
+    var sleepNearNights = 0
+    var sleepFarNights = 0
+    var sleepStageLabel = "深睡"
+    private let store = HKHealthStore()
+
+    /// True once the user has answered the HealthKit prompt before, so the
+    /// card may refresh silently instead of prompting on first appearance.
+    var authorizationDetermined: Bool {
+        guard let hrType = HKQuantityType.quantityType(forIdentifier: .heartRate) else { return false }
+        return store.authorizationStatus(for: hrType) != .notDetermined
+    }
+
+    func load(sticks: [Date]) async {
+        // Requesting HealthKit without the usage description crashes the app;
+        // it is added in Xcode (Info tab), not in this file.
+        guard Bundle.main.object(forInfoDictionaryKey: "NSHealthShareUsageDescription") != nil else {
+            state = .notConfigured; return
+        }
+        guard HKHealthStore.isHealthDataAvailable(),
+              let hrType = HKQuantityType.quantityType(forIdentifier: .heartRate),
+              let sleepType = HKObjectType.categoryType(forIdentifier: .sleepAnalysis)
+        else { state = .unavailable; return }
+        state = .loading
+        do {
+            try await store.requestAuthorization(toShare: [], read: [hrType, sleepType])
+        } catch {
+            state = .denied; return
+        }
+        let now = Date()
+        let hrSamples = await quantitySamples(type: hrType,
+            from: Calendar.current.date(byAdding: .day, value: -30, to: now)!, to: now)
+        computeHeartRate(samples: hrSamples, sticks: sticks)
+        let sleepSamples = await categorySamples(type: sleepType,
+            from: Calendar.current.date(byAdding: .day, value: -60, to: now)!, to: now)
+        computeSleep(samples: sleepSamples, sticks: sticks)
+        state = (hrSticksUsed == 0 && sleepNearNights + sleepFarNights == 0) ? .noData : .ready
+    }
+
+    private func quantitySamples(type: HKQuantityType, from: Date, to: Date) async -> [HKQuantitySample] {
+        await withCheckedContinuation { cont in
+            let pred = HKQuery.predicateForSamples(withStart: from, end: to)
+            let sort = NSSortDescriptor(key: HKSampleSortIdentifierStartDate, ascending: true)
+            let q = HKSampleQuery(sampleType: type, predicate: pred,
+                                  limit: HKObjectQueryNoLimit, sortDescriptors: [sort]) { _, results, _ in
+                cont.resume(returning: results as? [HKQuantitySample] ?? [])
+            }
+            store.execute(q)
+        }
+    }
+    private func categorySamples(type: HKCategoryType, from: Date, to: Date) async -> [HKCategorySample] {
+        await withCheckedContinuation { cont in
+            let pred = HKQuery.predicateForSamples(withStart: from, end: to)
+            let sort = NSSortDescriptor(key: HKSampleSortIdentifierStartDate, ascending: true)
+            let q = HKSampleQuery(sampleType: type, predicate: pred,
+                                  limit: HKObjectQueryNoLimit, sortDescriptors: [sort]) { _, results, _ in
+                cont.resume(returning: results as? [HKCategorySample] ?? [])
+            }
+            store.execute(q)
+        }
+    }
+
+    private func computeHeartRate(samples: [HKQuantitySample], sticks: [Date]) {
+        let unit = HKUnit.count().unitDivided(by: .minute())
+        let points: [(Date, Double)] = samples.map { ($0.startDate, $0.quantity.doubleValue(for: unit)) }
+        let cutoff = Calendar.current.date(byAdding: .day, value: -30, to: Date())!
+        let recent = sticks.filter { $0 > cutoff }
+        func avg(_ stick: Date, _ lo: Double, _ hi: Double) -> Double? {
+            let vals = points.filter {
+                let m = $0.0.timeIntervalSince(stick) / 60
+                return m >= lo && m < hi
+            }.map { $0.1 }
+            return vals.isEmpty ? nil : vals.reduce(0, +) / Double(vals.count)
+        }
+        var before: [Double] = [], after: [Double] = [], recovery: [Double] = []
+        var buckets: [Int: [Double]] = [:]
+        for stick in recent {
+            if let b = avg(stick, -15, 0) { before.append(b) }
+            if let a = avg(stick, 5, 20) { after.append(a) }
+            if let r = avg(stick, 35, 45) { recovery.append(r) }
+            for minute in stride(from: -15, through: 45, by: 5) {
+                if let v = avg(stick, Double(minute), Double(minute + 5)) {
+                    buckets[minute, default: []].append(v)
+                }
+            }
+        }
+        hrSticksUsed = after.count
+        hrBefore = before.isEmpty ? nil : before.reduce(0, +) / Double(before.count)
+        hrAfter = after.isEmpty ? nil : after.reduce(0, +) / Double(after.count)
+        hrRecovery = recovery.isEmpty ? nil : recovery.reduce(0, +) / Double(recovery.count)
+        hrCurve = buckets.keys.sorted().map { m in
+            (minute: m, bpm: buckets[m]!.reduce(0, +) / Double(buckets[m]!.count))
+        }
+    }
+
+    private func computeSleep(samples: [HKCategorySample], sticks: [Date]) {
+        // Asleep stages only (exclude inBed=0, awake=2).
+        let asleep = samples.filter { [1, 3, 4, 5].contains($0.value) }
+        guard !asleep.isEmpty else { return }
+        let hasDeep = asleep.contains { $0.value == HKCategoryValueSleepAnalysis.asleepDeep.rawValue }
+        sleepStageLabel = hasDeep ? "深睡" : "睡眠总时长"
+        // Cluster into nights: gap > 2h starts a new night.
+        var nights: [(start: Date, minutes: Double)] = []
+        var curStart: Date?
+        var curEnd: Date?
+        var curMinutes = 0.0
+        func flush() {
+            if let s = curStart { nights.append((start: s, minutes: curMinutes)) }
+            curStart = nil; curEnd = nil; curMinutes = 0
+        }
+        for s in asleep {
+            if let end = curEnd, s.startDate.timeIntervalSince(end) > 7200 { flush() }
+            if curStart == nil { curStart = s.startDate }
+            curEnd = max(curEnd ?? s.endDate, s.endDate)
+            let counts = hasDeep
+                ? s.value == HKCategoryValueSleepAnalysis.asleepDeep.rawValue
+                : true
+            if counts { curMinutes += s.endDate.timeIntervalSince(s.startDate) / 60 }
+        }
+        flush()
+        var near: [Double] = [], far: [Double] = []
+        for night in nights where night.minutes > 0 {
+            guard let last = sticks.filter({ $0 < night.start }).max() else { continue }
+            let gap = night.start.timeIntervalSince(last)
+            if gap < 3600 { near.append(night.minutes) }
+            else if gap >= 7200 && gap < 12 * 3600 { far.append(night.minutes) }
+        }
+        sleepNearNights = near.count
+        sleepFarNights = far.count
+        sleepNearAvg = near.isEmpty ? nil : near.reduce(0, +) / Double(near.count)
+        sleepFarAvg = far.isEmpty ? nil : far.reduce(0, +) / Double(far.count)
+    }
+}
+
+struct HeartRateCard: View {
+    @State private var health = HealthLink.shared
+    @State private var store = AppStore.shared
+    var body: some View {
+        VStack(spacing: 12) {
+            SectionTitle(text: "抽后心率")
+            Card {
+                VStack(alignment: .leading, spacing: 10) {
+                    switch health.state {
+                    case .idle, .loading:
+                        Text(health.state == .loading ? "正在读取健康数据…" : "连接 Apple 健康后，看每根烟前后的心率变化")
+                            .font(.subheadline).foregroundStyle(Theme.sub)
+                        if health.state == .idle {
+                            Button("授权读取健康数据") {
+                                Task { await health.load(sticks: store.stickLog()) }
+                            }.tint(Theme.gold).fontWeight(.semibold)
+                        }
+                    case .unavailable:
+                        Text("这台设备不支持健康数据").font(.subheadline).foregroundStyle(Theme.sub)
+                    case .notConfigured:
+                        Text("还差一步：在 Xcode 里给 App 加 HealthKit 能力和健康数据用途说明，重新安装后这里就能用了。")
+                            .font(.subheadline).foregroundStyle(Theme.sub)
+                    case .denied:
+                        Text("健康数据未授权。可在 设置 → 健康 → 数据访问与设备 → StickLog 里打开心率和睡眠。")
+                            .font(.subheadline).foregroundStyle(Theme.sub)
+                    case .noData, .ready:
+                        if health.hrSticksUsed == 0 {
+                            Text("近 30 天没有能和抽烟时间对上的心率数据。戴着 Apple Watch 抽几根，过几天再来看。")
+                                .font(.subheadline).foregroundStyle(Theme.sub)
+                        } else {
+                            HStack(spacing: 6) {
+                                Text("抽前 \(Int((health.hrBefore ?? 0).rounded()))")
+                                Image(systemName: "arrow.right").font(.caption)
+                                Text("抽后 \(Int((health.hrAfter ?? 0).rounded())) bpm").fontWeight(.semibold)
+                                if let r = health.hrRecovery {
+                                    Text("· 约 40 分钟回落到 \(Int(r.rounded()))").foregroundStyle(Theme.sub)
+                                }
+                            }
+                            .font(.subheadline).foregroundStyle(Theme.text)
+                            if health.hrCurve.count >= 2 {
+                                GeometryReader { geo in
+                                    let vals = health.hrCurve.map { $0.bpm }
+                                    let lo = (vals.min() ?? 0) - 3, hi = (vals.max() ?? 1) + 3
+                                    Path { path in
+                                        for (i, pt) in health.hrCurve.enumerated() {
+                                            let x = geo.size.width * CGFloat(pt.minute + 15) / 60
+                                            let y = geo.size.height * (1 - CGFloat((pt.bpm - lo) / max(hi - lo, 1)))
+                                            if i == 0 { path.move(to: CGPoint(x: x, y: y)) }
+                                            else { path.addLine(to: CGPoint(x: x, y: y)) }
+                                        }
+                                    }
+                                    .stroke(Theme.gold, style: StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round))
+                                }.frame(height: 64)
+                                HStack {
+                                    Text("抽前15分").font(.caption2).foregroundStyle(Theme.sub)
+                                    Spacer()
+                                    Text("抽烟").font(.caption2).foregroundStyle(Theme.sub)
+                                    Spacer()
+                                    Text("抽后45分").font(.caption2).foregroundStyle(Theme.sub)
+                                }
+                            }
+                            Text("近 30 天 \(health.hrSticksUsed) 根的平均").font(.caption).foregroundStyle(Theme.sub)
+                        }
+                    }
+                }
+            }
+        }
+        .task {
+            if health.state == .idle, health.authorizationDetermined {
+                await health.load(sticks: store.stickLog())
+            }
+        }
+    }
+}
+
+struct SleepLinkCard: View {
+    @State private var health = HealthLink.shared
+    var body: some View {
+        VStack(spacing: 12) {
+            SectionTitle(text: "睡前最后一支")
+            Card {
+                VStack(alignment: .leading, spacing: 10) {
+                    switch health.state {
+                    case .idle, .loading:
+                        Text("读取睡眠数据后对比：睡前抽和没抽，\(health.sleepStageLabel)差多少")
+                            .font(.subheadline).foregroundStyle(Theme.sub)
+                    case .unavailable:
+                        Text("这台设备不支持健康数据").font(.subheadline).foregroundStyle(Theme.sub)
+                    case .notConfigured:
+                        Text("还差一步：在 Xcode 里给 App 加 HealthKit 能力和健康数据用途说明，重新安装后这里就能用了。")
+                            .font(.subheadline).foregroundStyle(Theme.sub)
+                    case .denied:
+                        Text("健康数据未授权。可在 设置 → 健康 → 数据访问与设备 → StickLog 里打开睡眠。")
+                            .font(.subheadline).foregroundStyle(Theme.sub)
+                    case .noData, .ready:
+                        if health.sleepNearNights + health.sleepFarNights == 0 {
+                            Text("还没有足够的睡眠记录可对比。戴着 Apple Watch 睡几晚再来看。")
+                                .font(.subheadline).foregroundStyle(Theme.sub)
+                        } else {
+                            if let near = health.sleepNearAvg {
+                                Text("睡前 1 小时内抽：\(health.sleepStageLabel)平均 \(Int(near.rounded())) 分钟（\(health.sleepNearNights) 晚）")
+                                    .font(.subheadline).foregroundStyle(Theme.text)
+                            }
+                            if let far = health.sleepFarAvg {
+                                Text("睡前 2 小时以上没抽：\(health.sleepStageLabel)平均 \(Int(far.rounded())) 分钟（\(health.sleepFarNights) 晚）")
+                                    .font(.subheadline).foregroundStyle(Theme.text)
+                            }
+                            if health.sleepNearNights == 0 || health.sleepFarNights == 0 {
+                                Text("两种情况都攒够几晚，对比才有意义。")
+                                    .font(.caption).foregroundStyle(Theme.sub)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+struct PlacesCard: View {
+    @State private var store = AppStore.shared
+    @State private var labels: [String: String] =
+        UserDefaults.standard.dictionary(forKey: "placeLabels") as? [String: String] ?? [:]
+
+    /// ~200m grid clusters of recorded stick places.
+    var clusters: [(key: String, lat: Double, lon: Double, count: Int)] {
+        let places = UserDefaults.standard.array(forKey: "stickPlaces") as? [[Double]] ?? []
+        var groups: [String: (lat: Double, lon: Double, count: Int)] = [:]
+        for p in places where p.count >= 2 {
+            let key = "\(Int((p[0] / 0.002).rounded())),\(Int((p[1] / 0.002).rounded()))"
+            var g = groups[key] ?? (lat: 0, lon: 0, count: 0)
+            g.lat += p[0]; g.lon += p[1]; g.count += 1
+            groups[key] = g
+        }
+        return groups.map { (key: $0.key,
+                             lat: $0.value.lat / Double($0.value.count),
+                             lon: $0.value.lon / Double($0.value.count),
+                             count: $0.value.count) }
+            .sorted { $0.count > $1.count }
+    }
+
+    var body: some View {
+        _ = store.dataVersion
+        let rows = clusters
+        let total = max(rows.reduce(0) { $0 + $1.count }, 1)
+        VStack(spacing: 12) {
+            SectionTitle(text: "常抽地点")
+            Card {
+                VStack(alignment: .leading, spacing: 10) {
+                    if rows.isEmpty {
+                        Text("还没记录到抽烟地点。定位权限开着的话，之后每根会自动记，攒几天就能看排行。")
+                            .font(.subheadline).foregroundStyle(Theme.sub)
+                    } else {
+                        ForEach(Array(rows.prefix(5).enumerated()), id: \.element.key) { idx, row in
+                            if idx > 0 { Divider().overlay(Theme.cardStroke) }
+                            HStack(spacing: 10) {
+                                Text("\(idx + 1)").font(.headline).monospacedDigit()
+                                    .foregroundStyle(Theme.gold).frame(width: 24)
+                                Text(labels[row.key] ?? "定位中…")
+                                    .font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text)
+                                    .lineLimit(1)
+                                Spacer()
+                                Text("\(row.count) 根 · \(Int((Double(row.count) / Double(total) * 100).rounded()))%")
+                                    .font(.subheadline).foregroundStyle(Theme.sub)
+                            }
+                            .padding(.vertical, 4)
+                        }
+                        Text("仅统计记录到位置的根数，历史无位置的不计")
+                            .font(.caption).foregroundStyle(Theme.sub)
+                    }
+                }
+            }
+        }
+        .onAppear {
+            labels = UserDefaults.standard.dictionary(forKey: "placeLabels") as? [String: String] ?? [:]
+        }
+        .task { await geocodeMissing(rows: rows) }
+    }
+
+    func geocodeMissing(rows: [(key: String, lat: Double, lon: Double, count: Int)]) async {
+        for row in rows.prefix(5) where labels[row.key] == nil {
+            let loc = CLLocation(latitude: row.lat, longitude: row.lon)
+            if let place = try? await CLGeocoder().reverseGeocodeLocation(loc).first {
+                let name = [place.locality, place.subLocality, place.name]
+                    .compactMap { $0 }.joined(separator: " ")
+                if !name.isEmpty {
+                    labels[row.key] = name
+                    UserDefaults.standard.set(labels, forKey: "placeLabels")
+                }
+            }
+        }
     }
 }
