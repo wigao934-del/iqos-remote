@@ -1174,32 +1174,52 @@ final class AppStore {
         flavor = name
         dataVersion += 1
     }
-    /// Average sticks/day over the last 7 days; nil when data is too thin.
-    var dailyAverage7: Double? {
+    /// Average sticks/day over the last 30 days; nil when data is too thin
+    /// (fewer than 7 recorded days, or nothing smoked).
+    var dailyAverage30: Double? {
         let counts = dayCounts(); let df = DateFormatter(); df.dateFormat = "yyyy-MM-dd"
         var total = 0, recorded = 0
-        for i in 0..<7 {
+        for i in 0..<30 {
             let d = Calendar.current.date(byAdding: .day, value: -i, to: Date())!
             if let c = counts[df.string(from: d)] { total += c; recorded += 1 }
         }
-        guard recorded >= 3, total > 0 else { return nil }
-        return Double(total) / 7
+        guard recorded >= 7, total > 0 else { return nil }
+        return Double(total) / 30
     }
     /// Forecast days the given stock lasts at the given daily rate.
     func daysLeft(stock: Int, rate: Double?) -> Int? {
         guard let rate, rate > 0 else { return nil }
         return Int((Double(stock) / rate).rounded())
     }
-    /// Daily rate for one flavour: its last-7-days usage, else an equal
-    /// share of the total average.
-    func flavorDailyRate(_ f: String) -> Double? {
-        guard let avg = dailyAverage7 else { return nil }
-        let recent = flavorSummary(days: 7).first { $0.0 == f }?.1 ?? 0
-        if recent > 0 { return Double(recent) / 7 }
-        return avg / Double(max(flavors.count, 1))
+    /// Total forecast days for all stock at the 30-day average.
+    var totalDaysLeft: Int? { daysLeft(stock: stockSticks, rate: dailyAverage30) }
+    /// Per-flavour days allocated by stock share of total days, so the
+    /// flavour days sum exactly to the total (largest-remainder rounding).
+    /// 0-stock flavours get 0. Nil when there is no forecast.
+    func flavorDaysAllocation() -> [String: Int]? {
+        guard let totalDays = totalDaysLeft, stockSticks > 0 else { return nil }
+        let names = flavors + flavorBatches.keys.filter { !flavors.contains($0) }.sorted()
+        var result: [String: Int] = [:]
+        var remainders: [(name: String, frac: Double)] = []
+        var assigned = 0
+        for f in names {
+            let sticks = stock(of: f)
+            if sticks <= 0 { result[f] = 0; continue }
+            let exact = Double(sticks) / Double(stockSticks) * Double(totalDays)
+            let base = Int(exact.rounded(.down))
+            result[f] = base
+            assigned += base
+            remainders.append((f, exact - Double(base)))
+        }
+        var left = totalDays - assigned
+        for r in remainders.sorted(by: { $0.frac > $1.frac }) where left > 0 {
+            result[r.name, default: 0] += 1
+            left -= 1
+        }
+        return result
     }
     var stockRunOutDate: Date? {
-        guard let days = daysLeft(stock: stockSticks, rate: dailyAverage7) else { return nil }
+        guard let days = totalDaysLeft else { return nil }
         return Calendar.current.date(byAdding: .day, value: days, to: Date())
     }
     /// Rename a flavour everywhere: list, current, stock key and history,
@@ -1773,13 +1793,13 @@ struct InventoryCard: View {
                         Text("根 · 约 \(String(format: "%.1f", Double(store.stockSticks) / 20)) 包")
                             .font(.subheadline).foregroundStyle(Theme.sub)
                         Spacer()
-                        if let days = store.daysLeft(stock: store.stockSticks, rate: store.dailyAverage7) {
+                        if let days = store.totalDaysLeft {
                             Text("还能抽约 \(days) 天")
                                 .font(.subheadline.weight(.semibold)).foregroundStyle(Theme.gold)
                         }
                     }
-                    if let avg = store.dailyAverage7, let out = store.stockRunOutDate {
-                        Text("按最近 7 天平均 \(String(format: "%.1f", avg)) 根/天 · 预计 \(out.formatted(.dateTime.month().day())) 用完")
+                    if let avg = store.dailyAverage30, let out = store.stockRunOutDate {
+                        Text("按最近 30 天平均 \(String(format: "%.1f", avg)) 根/天 · 预计 \(out.formatted(.dateTime.month().day())) 用完")
                             .font(.caption).foregroundStyle(Theme.sub)
                     } else {
                         Text("暂无足够数据预测还能抽几天")
@@ -1827,7 +1847,7 @@ struct InventoryCard: View {
                 Spacer(minLength: 4)
                 Text("\(sticks) 根").font(.subheadline).monospacedDigit().foregroundStyle(Theme.text)
                     .lineLimit(1).minimumScaleFactor(0.8)
-                if let days = store.daysLeft(stock: sticks, rate: store.flavorDailyRate(f)) {
+                if let days = store.flavorDaysAllocation()?[f] {
                     Text("· 约 \(days) 天").font(.subheadline).foregroundStyle(Theme.sub)
                         .lineLimit(1).minimumScaleFactor(0.8)
                 }
