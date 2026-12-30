@@ -2854,7 +2854,7 @@ struct PlacesCard: View {
     }
 
     var body: some View {
-        _ = store.dataVersion
+        let _ = store.dataVersion  // re-render when new sticks are recorded
         let rows = clusters
         let total = max(rows.reduce(0) { $0 + $1.count }, 1)
         VStack(spacing: 12) {
