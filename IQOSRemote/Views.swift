@@ -959,10 +959,6 @@ final class AppStore {
     var stockSticks: Int { didSet { UserDefaults.standard.set(stockSticks, forKey: "stockSticks") } }
     /// Per-flavour stock; stockSticks is kept as the synced total for compatibility.
     var flavorStock: [String: Int] { didSet { UserDefaults.standard.set(flavorStock, forKey: "flavorStock") } }
-    /// Flavours whose stock was manually filled; they never auto-change.
-    /// Unfilled flavours auto-balance to stockTotalTarget.
-    var flavorStockFilled: [String] { didSet { UserDefaults.standard.set(flavorStockFilled, forKey: "flavorStockFilled") } }
-    var stockTotalTarget: Int { didSet { UserDefaults.standard.set(stockTotalTarget, forKey: "stockTotalTarget") } }
     /// Per-flavour 1-5 star ratings; absent key = unrated.
     var flavorRatings: [String: Int] { didSet { UserDefaults.standard.set(flavorRatings, forKey: "flavorRatings") } }
     var savingsName: String { didSet { UserDefaults.standard.set(savingsName, forKey: "savingsName") } }
@@ -1002,17 +998,6 @@ final class AppStore {
             localStock = total > 0 ? [localFlavor: total] : [:]
         }
         flavorStock = localStock
-        if let savedFilled = d.stringArray(forKey: "flavorStockFilled") {
-            flavorStockFilled = savedFilled
-        } else if d.dictionary(forKey: "flavorStock") != nil {
-            // Migration from per-flavour stock without filled flags:
-            // flavours holding stock count as manually filled.
-            flavorStockFilled = localStock.filter { $0.value > 0 }.map { $0.key }
-        } else {
-            flavorStockFilled = localStock.isEmpty ? [] : [localFlavor]
-        }
-        stockTotalTarget = d.object(forKey: "stockTotalTarget") as? Int
-            ?? localStock.values.reduce(0, +)
         flavorRatings = (d.dictionary(forKey: "flavorRatings") as? [String: Int] ?? [:])
             .filter { (1...5).contains($0.value) }
         stockSticks = localStock.values.reduce(0, +)
@@ -1020,50 +1005,20 @@ final class AppStore {
         d.set(flavors, forKey: "flavors")
         d.set(flavorStock, forKey: "flavorStock")
         d.set(stockSticks, forKey: "stockSticks")
-        rebalanceStock()
     }
+    /// Total stock is always the sum of per-flavour stock.
     private func syncStockTotal() { stockSticks = flavorStock.values.reduce(0, +) }
     func stock(of f: String) -> Int { flavorStock[f] ?? 0 }
-    func isStockFilled(_ f: String) -> Bool { flavorStockFilled.contains(f) }
-    /// Manually filled flavours never change; unfilled ones auto-balance:
-    /// the first unfilled flavour takes the remainder up to the total
-    /// target (clamped at 0), other unfilled flavours get 0. With no
-    /// unfilled flavour left, the total target follows the filled sum.
-    func rebalanceStock() {
-        let ordered = flavors + flavorStock.keys.filter { !flavors.contains($0) }.sorted()
-        let filled = Set(flavorStockFilled)
-        let filledSum = ordered.filter { filled.contains($0) }
-            .reduce(0) { $0 + stock(of: $1) }
-        let unfilled = ordered.filter { !filled.contains($0) }
-        if unfilled.isEmpty {
-            stockTotalTarget = filledSum
-        } else {
-            let remainder = max(0, stockTotalTarget - filledSum)
-            for (i, f) in unfilled.enumerated() {
-                flavorStock[f] = i == 0 ? remainder : 0
-            }
-        }
-        syncStockTotal()
-    }
-    /// Set one flavour's stock manually; marks it filled and rebalances
-    /// the unfilled flavours. Filled flavours are never auto-changed.
+    /// Set one flavour's stock; flavours never set stay 0.
     func setStock(_ value: Int, for f: String) {
         flavorStock[f] = max(0, value)
-        if !flavorStockFilled.contains(f) { flavorStockFilled.append(f) }
-        rebalanceStock()
-        dataVersion += 1
-    }
-    /// Set the total stock; only unfilled flavours absorb the change.
-    func setTotalStock(_ value: Int) {
-        stockTotalTarget = max(0, value)
-        rebalanceStock()
+        syncStockTotal()
         dataVersion += 1
     }
     func addFlavor(_ name: String) {
         guard !name.isEmpty, !flavors.contains(name) else { return }
         flavors.append(name)
         flavor = name
-        rebalanceStock()
         dataVersion += 1
     }
     /// Average sticks/day over the last 7 days; nil when data is too thin.
@@ -1106,7 +1061,6 @@ final class AppStore {
         if let v = flavorStock.removeValue(forKey: old) {
             flavorStock[new] = stock(of: new) + v
         }
-        if let i = flavorStockFilled.firstIndex(of: old) { flavorStockFilled[i] = new }
         var fl = UserDefaults.standard.dictionary(forKey: "flavorLog") as? [String: [String: Int]] ?? [:]
         for day in fl.keys {
             if let c = fl[day]?.removeValue(forKey: old) {
@@ -1119,7 +1073,7 @@ final class AppStore {
             .filter { (1...5).contains($0.value) }
         flavorRatings = (UserDefaults.standard.dictionary(forKey: "flavorRatings") as? [String: Int] ?? [:])
             .filter { (1...5).contains($0.value) }
-        rebalanceStock()
+        syncStockTotal()
         dataVersion += 1
         return true
     }
@@ -1130,10 +1084,9 @@ final class AppStore {
         guard flavors.count > 1, flavors.contains(f) else { return false }
         flavors.removeAll { $0 == f }
         flavorStock.removeValue(forKey: f)
-        flavorStockFilled.removeAll { $0 == f }
         flavorRatings.removeValue(forKey: f)
         if flavor == f { flavor = flavors.first ?? "淡薄荷" }
-        rebalanceStock()
+        syncStockTotal()
         dataVersion += 1
         return true
     }
@@ -1228,7 +1181,7 @@ final class AppStore {
         return url
     }
     func exportBackup() -> URL {
-        let keys = ["dayCount","stickLog","flavorLog","badgeDates","knownBadges","dailyGoal","flavor","flavors","pricePerStick","customName","autoLock","intervalLock","intervalLockBase","intervalLockCap","savingsAmount","stockSticks","flavorStock","flavorStockFilled","stockTotalTarget","flavorRatings","stickPlaces","placeLabels"]
+        let keys = ["dayCount","stickLog","flavorLog","badgeDates","knownBadges","dailyGoal","flavor","flavors","pricePerStick","customName","autoLock","intervalLock","intervalLockBase","intervalLockCap","savingsAmount","stockSticks","flavorStock","flavorRatings","stickPlaces","placeLabels"]
         var dict: [String: Any] = [:]
         for k in keys { if let v = UserDefaults.standard.object(forKey: k) { dict[k] = v } }
         let data = (try? JSONSerialization.data(withJSONObject: dict, options: [.prettyPrinted])) ?? Data()
@@ -1253,16 +1206,9 @@ final class AppStore {
             let total = UserDefaults.standard.object(forKey: "stockSticks") as? Int ?? 0
             flavorStock = total > 0 ? [flavor: total] : [:]
         }
-        if let savedFilled = UserDefaults.standard.stringArray(forKey: "flavorStockFilled") {
-            flavorStockFilled = savedFilled
-        } else {
-            flavorStockFilled = flavorStock.filter { $0.value > 0 }.map { $0.key }
-        }
-        stockTotalTarget = UserDefaults.standard.object(forKey: "stockTotalTarget") as? Int
-            ?? flavorStock.values.reduce(0, +)
         flavorRatings = (UserDefaults.standard.dictionary(forKey: "flavorRatings") as? [String: Int] ?? [:])
             .filter { (1...5).contains($0.value) }
-        rebalanceStock()
+        syncStockTotal()
         dataVersion += 1
         return true
     }
@@ -1377,8 +1323,7 @@ final class AppStore {
         dataVersion += 1
         if stock(of: flavor) > 0 {
             flavorStock[flavor] = stock(of: flavor) - 1
-            stockTotalTarget = max(0, stockTotalTarget - 1)
-            rebalanceStock()
+            syncStockTotal()
             if stock(of: flavor) == 29 { notify(title: "库存提醒", body: "\(flavor) 只剩 29 根，记得补货") }
             if stockSticks == 40 { notify(title: "库存提醒", body: "总库存只剩 2 包了，记得补货") }
             if stockSticks == 0 { notify(title: "库存提醒", body: "库存用完了") }
@@ -1649,8 +1594,6 @@ struct InventoryCard: View {
     @State private var store = AppStore.shared
     @State private var editingFlavor: String?
     @State private var input = ""
-    @State private var editingTotal = false
-    @State private var totalInput = ""
     private let warn = Color(red: 0.96, green: 0.62, blue: 0.04)
 
     private var rows: [String] {
@@ -1684,17 +1627,7 @@ struct InventoryCard: View {
                     ForEach(rows, id: \.self) { f in
                         flavorRow(f)
                     }
-                    Button {
-                        totalInput = "\(store.stockSticks)"
-                        editingTotal = true
-                    } label: {
-                        Text("设置总库存")
-                            .font(.subheadline.weight(.semibold)).foregroundStyle(.white)
-                            .frame(maxWidth: .infinity).padding(.vertical, 12)
-                            .background(Theme.gold, in: RoundedRectangle(cornerRadius: 12))
-                    }
-                    .buttonStyle(.plain)
-                    Text("已填写的口味不变，没填写的自动补齐到总库存；每抽一根扣当前口味库存")
+                    Text("总库存为各口味之和；每抽一根扣当前口味库存")
                         .font(.caption).foregroundStyle(Theme.sub)
                 }
             }
@@ -1711,19 +1644,11 @@ struct InventoryCard: View {
                 editingFlavor = nil
             }
         }
-        .alert("设置总库存", isPresented: $editingTotal) {
-            TextField("总根数", text: $totalInput).keyboardType(.numberPad)
-            Button("取消", role: .cancel) {}
-            Button("保存") {
-                if let v = Int(totalInput), v >= 0 { store.setTotalStock(v) }
-            }
-        }
     }
 
     func flavorRow(_ f: String) -> some View {
         let sticks = store.stock(of: f)
-        let filled = store.isStockFilled(f)
-        let low = sticks < 30 && (filled || sticks > 0)
+        let low = sticks > 0 && sticks < 30
         return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
                 Text(f).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text)
@@ -1754,9 +1679,6 @@ struct InventoryCard: View {
                         .frame(width: geo.size.width * CGFloat(sticks) / CGFloat(max(store.stockSticks, 1)))
                 }
             }.frame(height: 6)
-            if !filled {
-                Text("自动补齐").font(.caption).foregroundStyle(Theme.sub)
-            }
             if low {
                 Text("低于 30 根，记得补货").font(.caption).foregroundStyle(warn)
             }
